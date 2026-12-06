@@ -140,7 +140,7 @@ export function Stage({
   useEffect(() => {
     localFailed.current = false
     setAudioNotice('')
-  }, [settings.source, settings.endpoint, settings.method, settings.textField, settings.extra])
+  }, [settings.source, settings.endpoint, settings.localProtocol, settings.method, settings.textField, settings.extra])
 
   useEffect(() => {
     if (phase === 'intro' && ownership === 'auto') {

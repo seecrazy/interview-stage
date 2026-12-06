@@ -24,7 +24,7 @@ const [interview] = await json('bytedance')
 const { exports: { createSession, currentTurn, reduceSession } } = await importTypeScript('session')
 const storageModule = await importTypeScript('storage')
 const { recordCompletions, toggleMastered, progressFor } = storageModule.exports
-const { exports: { defaultSettings, localRequest, playLine } } = await importTypeScript('speech', {
+const { exports: { defaultSettings, localEndpoints, localRequest, playLine, readSettings, requestLocalAudio } } = await importTypeScript('speech', {
   './storage': storageModule.url,
 })
 
@@ -136,7 +136,7 @@ test('observer plays through every introduction and every follow-up to completio
 })
 
 test('local TTS contract supports JSON POST and query GET', () => {
-  const post = localRequest({ ...defaultSettings, extra: '{"voice":"test","text":"overridden"}' }, '你好')
+  const post = localRequest({ ...defaultSettings, endpoint: localEndpoints.audio, localProtocol: 'audio', extra: '{"voice":"test","text":"overridden"}' }, '你好')
   assert.equal(post.url.pathname, '/tts')
   assert.equal(post.options.targetAddressSpace, 'local')
   assert.deepEqual(JSON.parse(post.options.body), { text: '你好', voice: 'test' })
@@ -145,6 +145,44 @@ test('local TTS contract supports JSON POST and query GET', () => {
   assert.equal(get.url.searchParams.get('voice'), 'A')
   assert.equal(get.url.searchParams.get('input'), '你好')
   assert.throws(() => localRequest({ ...defaultSettings, extra: '[]' }, '你好'))
+})
+
+test('Gradio completes the synthesis event and derives a same-mount WAV URL', async (t) => {
+  const path = 'D:\\temp\\audio.wav'
+  const entry = { path, url: 'http://192.168.1.68:50001/gradio_a/gradio_api/file=unreachable.wav' }
+  const wav = new Response('WAVE', { headers: { 'Content-Type': 'audio/wav' } })
+  const responses = [
+    Response.json({ event_id: 'queued-id' }),
+    new Response(`event: heartbeat\r\ndata: null\r\n\r\nevent: complete\r\ndata: ${JSON.stringify([entry])}\r\n\r\n`),
+    wav,
+  ]
+  const fetch = t.mock.method(globalThis, 'fetch', async () => responses.shift())
+  const signal = new AbortController().signal
+  assert.equal(await requestLocalAudio(defaultSettings, '你好', 'candidate', signal), wav)
+  const [submit, events, audio] = fetch.mock.calls.map((call) => call.arguments)
+  assert.equal(submit[0].href, localEndpoints.gradio)
+  assert.deepEqual(JSON.parse(submit[1].body).data, ['你好', '预训练音色', '中文女', '', null, null, '', 0, false, 1])
+  assert.equal(events[0].href, localEndpoints.gradio + '/queued-id')
+  assert.equal(audio[0].pathname, '/gradio_api/file=' + encodeURIComponent(path))
+  assert([submit, events, audio].every(([, options]) => options.signal === signal && options.targetAddressSpace === 'local'))
+})
+
+test('legacy local settings migrate the former preset and preserve custom direct-audio settings', (t) => {
+  const descriptor = Object.getOwnPropertyDescriptor(globalThis, 'localStorage')
+  let saved = { source: 'local', endpoint: localEndpoints.audio, speed: 1.25 }
+  Object.defineProperty(globalThis, 'localStorage', {
+    configurable: true,
+    value: { getItem: () => JSON.stringify(saved) },
+  })
+  t.after(() => {
+    if (descriptor) Object.defineProperty(globalThis, 'localStorage', descriptor)
+    else Reflect.deleteProperty(globalThis, 'localStorage')
+  })
+  assert.equal(readSettings().endpoint, localEndpoints.gradio)
+  assert.equal(readSettings().speed, 1.25)
+  saved = { ...saved, endpoint: 'http://127.0.0.1:9876/custom' }
+  assert.equal(readSettings().endpoint, saved.endpoint)
+  assert.equal(readSettings().localProtocol, 'audio')
 })
 
 test('native speech survives missing onend and cancellation cannot advance a stale turn', (t) => {

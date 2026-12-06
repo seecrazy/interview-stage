@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { localRequest, playLine, unlockSpeech, type Settings, type Source } from './speech'
+import { localEndpoints, playLine, unlockSpeech, validateLocalSettings, type Settings, type Source } from './speech'
 
 export const sourceLabels: Record<Source, string> = { browser: '浏览器语音', local: '本地 TTS', silent: '静音字幕' }
 
@@ -27,14 +27,20 @@ export function AudioSettings({
 
   function change<K extends keyof Settings>(name: K, value: Settings[K]) {
     cancelTest.current()
-    setDraft((previous) => ({ ...previous, [name]: value }))
+    setDraft((previous) => {
+      const next = { ...previous, [name]: value }
+      if (name === 'localProtocol' && previous.endpoint === localEndpoints[previous.localProtocol]) {
+        next.endpoint = localEndpoints[next.localProtocol]
+      }
+      return next
+    })
     setTesting(false)
     setNotice('')
   }
 
   function validate() {
     try {
-      if (draft.source === 'local') localRequest(draft, '测试')
+      if (draft.source === 'local') validateLocalSettings(draft)
       return true
     } catch (error) {
       setNotice(error instanceof Error ? error.message : '请检查本地 TTS 设置')
@@ -73,23 +79,35 @@ export function AudioSettings({
         </div>
         {draft.source === 'local' && (
           <>
+            <div className="field">
+              <label htmlFor="local-protocol">本地接口类型</label>
+              <select id="local-protocol" value={draft.localProtocol}
+                onChange={(e) => change('localProtocol', e.target.value as Settings['localProtocol'])}>
+                <option value="gradio">Gradio 语音合成</option>
+                <option value="audio">直接返回音频</option>
+              </select>
+            </div>
             <label className="field">TTS 请求地址
               <input required type="url" value={draft.endpoint} onChange={(e) => change('endpoint', e.target.value)} />
             </label>
-            <div className="settings-columns">
-              <label className="field">请求方式
-                <select value={draft.method} onChange={(e) => change('method', e.target.value as Settings['method'])}>
-                  <option>POST</option><option>GET</option>
-                </select>
-              </label>
-              <label className="field">文本字段
-                <input required value={draft.textField} onChange={(e) => change('textField', e.target.value)} />
-              </label>
-            </div>
-            <label className="field">附加参数（可选 JSON）
-              <textarea rows={2} value={draft.extra} onChange={(e) => change('extra', e.target.value)} placeholder={'{"voice":"…"}'} />
-            </label>
-            <p className="hint">服务需直接返回音频，并允许当前站点跨域访问。使用时，朗读文本会发送到此地址。</p>
+            {draft.localProtocol === 'audio' && (
+              <>
+                <div className="settings-columns">
+                  <label className="field">请求方式
+                    <select value={draft.method} onChange={(e) => change('method', e.target.value as Settings['method'])}>
+                      <option>POST</option><option>GET</option>
+                    </select>
+                  </label>
+                  <label className="field">文本字段
+                    <input required value={draft.textField} onChange={(e) => change('textField', e.target.value)} />
+                  </label>
+                </div>
+                <label className="field">附加参数（可选 JSON）
+                  <textarea rows={2} value={draft.extra} onChange={(e) => change('extra', e.target.value)} placeholder={'{"voice":"…"}'} />
+                </label>
+              </>
+            )}
+            <p className="hint">使用时，朗读文本会发送到此地址。服务需允许当前站点跨域访问。</p>
           </>
         )}
         <label className="checkbox"><input type="checkbox" checked={draft.readAnswer} onChange={(e) => change('readAnswer', e.target.checked)} />朗读我的回答</label>

@@ -28,7 +28,9 @@ npm run preview
 
 ## 局域网 TTS
 
-在「语音设置」中选择「本地 TTS」，填写实际 API 路径和文本字段，再点击「试听」。预填的 `http://192.168.1.68:50001/tts` 是根据给定地址推定的路径，预设请求为 `POST` JSON，例如 `{"text":"你好"}`。也支持 GET 查询参数与自定义 JSON 参数，例如模型或音色。成功响应需直接返回浏览器可播放的 WAV、MP3 等音频。局域网音源失败时会依次降级到设备上的中文语音和静音字幕。
+在「语音设置」中选择「本地 TTS」即可试听。预填接口为 `http://192.168.1.68:50001/gradio_api/call/generate_audio`，使用 Gradio 队列生成 WAV，面试官用预训练音色「中文男」，候选人用「中文女」。
+
+其他 TTS 服务可选择「直接返回音频」，配置完整 URL、GET/POST、文本字段和可选 JSON 参数。服务需返回浏览器可播放的 WAV、MP3 等音频。局域网音源失败时会依次降级到设备上的中文语音和静音字幕。
 
 浏览器必须能访问该地址。跨域服务需对开发或生产站点开放对应 CORS 来源，JSON POST 还需处理 OPTIONS 预检。HTTPS 网站访问局域网可能需要浏览器授予权限，部分浏览器可能要求 TTS 使用可信 HTTPS。 [Chrome 局域网访问说明](https://developer.chrome.com/docs/modern-web-guidance/guides/security/local-network-access)
 
