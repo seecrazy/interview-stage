@@ -29,10 +29,13 @@ async function importTypeScript(name, dependencies = {}) {
 
 const [interview] = await interviewsIn('bytedance')
 const { exports: { createSession, currentTurn, reduceSession } } = await importTypeScript('session', { './data/dialogue.mjs': new URL('src/data/dialogue.mjs', project).href })
+const clockModule = await importTypeScript('playback-clock')
+const { PlaybackClock } = clockModule.exports
 const storageModule = await importTypeScript('storage')
 const { recordCompletions, toggleMastered, progressFor } = storageModule.exports
 const { exports: { defaultSettings, localEndpoints, localRequest, playLine, readSettings, requestLocalAudio } } = await importTypeScript('speech', {
   './storage': storageModule.url,
+  './playback-clock': clockModule.url,
   './local-tts.mjs': new URL('src/local-tts.mjs', project).href,
   './data/dialogue.mjs': new URL('src/data/dialogue.mjs', project).href,
 })
@@ -133,6 +136,84 @@ test('the recording plan covers the exact dialogue used at runtime and indexes o
       const file = await readFile(new URL(`public/audio/${id}.mp3`, project))
       assert(file.length > 0)
     }
+  }
+})
+
+test('pausing freezes the playback clock and preserves pending timer delays', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'] })
+  const clock = new PlaybackClock(Date.now)
+  const start = clock.now()
+  const done = mock.fn()
+  clock.after(5000, done)
+  t.mock.timers.tick(1100)
+  clock.pause()
+  const whilePaused = mock.fn()
+  clock.after(600, whilePaused)
+  t.mock.timers.tick(30_000)
+  assert.equal(clock.now(), start + 1100)
+  assert.equal(done.mock.callCount(), 0)
+  assert.equal(whilePaused.mock.callCount(), 0)
+  clock.resume()
+  t.mock.timers.tick(3900)
+  assert.equal(done.mock.callCount(), 1)
+  assert.equal(whilePaused.mock.callCount(), 1)
+})
+
+test('paused sessions hold the current turn, deadline and revision', () => {
+  const asking = dispatch(createSession(interview, 'user', 0), 'continue')
+  const thinking = dispatch(asking, 'advance', 1000)
+  const paused = reduceSession(thinking, { type: 'pause' })
+  assert.equal(paused.revision, thinking.revision)
+  assert.equal(paused.deadline, thinking.deadline)
+  assert.equal(dispatch(paused, 'timeout', thinking.deadline + 5000), paused)
+  assert.equal(dispatch(paused, 'delegate'), paused)
+  assert.equal(reduceSession(paused, { type: 'submit', revision: paused.revision, text: '回答' }), paused)
+  assert.equal(reduceSession(paused, { type: 'ownership', ownership: 'auto', now: 1000 }), paused)
+  const resumed = reduceSession(paused, { type: 'resume' })
+  assert.deepEqual(resumed, thinking)
+  assert.equal(dispatch(resumed, 'timeout', thinking.deadline).phase, 'waiting')
+})
+
+test('a recording fetched during pause starts on resume and keeps its media position', async (t) => {
+  let respond
+  t.mock.method(globalThis, 'fetch', () => new Promise((resolve) => { respond = resolve }))
+  const descriptor = Object.getOwnPropertyDescriptor(globalThis, 'Audio')
+  let audio
+  class FakeAudio {
+    currentTime = 0
+    duration = 10
+    constructor() { audio = this }
+    play = mock.fn(async () => { this.onplaying?.() })
+    pause = mock.fn()
+    load() {}
+    removeAttribute() {}
+  }
+  Object.defineProperty(globalThis, 'Audio', { configurable: true, value: FakeAudio })
+  t.after(() => {
+    if (descriptor) Object.defineProperty(globalThis, 'Audio', descriptor)
+    else Reflect.deleteProperty(globalThis, 'Audio')
+  })
+  const clock = new PlaybackClock()
+  const callbacks = { start: mock.fn(), end: mock.fn(), failure: mock.fn() }
+  const stop = playLine('文本', 'interviewer', defaultSettings, callbacks, { clock, recording: '/audio/clip.mp3' })
+  try {
+    clock.pause()
+    respond(new Response('audio', { headers: { 'Content-Type': 'audio/mpeg' } }))
+    await new Promise(setImmediate)
+    assert.equal(audio.play.mock.callCount(), 0)
+    clock.resume()
+    assert.equal(audio.play.mock.callCount(), 1)
+    audio.currentTime = 2.5
+    clock.pause()
+    assert.equal(audio.pause.mock.callCount(), 2)
+    clock.resume()
+    assert.equal(audio.currentTime, 2.5)
+    assert.equal(audio.play.mock.callCount(), 2)
+    assert.equal(callbacks.start.mock.callCount(), 1)
+    audio.onended()
+    assert.equal(callbacks.end.mock.callCount(), 1)
+  } finally {
+    stop()
   }
 })
 
@@ -297,7 +378,7 @@ test('legacy local settings migrate the former preset and preserve custom direct
 })
 
 test('native speech survives missing onend and cancellation cannot advance a stale turn', (t) => {
-  t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] })
+  t.mock.timers.enable({ apis: ['setTimeout', 'setInterval', 'Date'] })
   const descriptors = new Map(['window', 'speechSynthesis', 'SpeechSynthesisUtterance'].map((key) => [key, Object.getOwnPropertyDescriptor(globalThis, key)]))
   t.after(() => {
     for (const [key, descriptor] of descriptors) {
@@ -317,14 +398,23 @@ test('native speech survives missing onend and cancellation cannot advance a sta
   Object.assign(globalThis, { window: globalThis, speechSynthesis: synth, SpeechSynthesisUtterance: Utterance })
   const callbacks = { start: mock.fn(), end: mock.fn(), failure: mock.fn() }
   const text = '一'.repeat(100)
-  playLine(text, 'interviewer', { ...defaultSettings, source: 'browser' }, callbacks)
+  const clock = new PlaybackClock(Date.now)
+  playLine(text, 'interviewer', { ...defaultSettings, source: 'browser' }, callbacks, { clock })
   t.mock.timers.tick(12_100)
   assert.equal(synth.pause.mock.callCount(), 1)
   assert.equal(synth.resume.mock.callCount(), 1)
+  clock.pause()
+  t.mock.timers.tick(30_000)
+  assert.equal(callbacks.end.mock.callCount(), 0)
+  assert.equal(synth.pause.mock.callCount(), 2)
+  assert.equal(synth.resume.mock.callCount(), 1)
+  clock.resume()
+  assert.equal(synth.resume.mock.callCount(), 2)
+  assert.equal(synth.speak.mock.callCount(), 1)
   t.mock.timers.tick(12_100)
   assert.equal(callbacks.end.mock.callCount(), 1)
   assert.equal(synth.cancel.mock.callCount(), 1)
-  const cancel = playLine(text, 'interviewer', { ...defaultSettings, source: 'browser' }, callbacks)
+  const cancel = playLine(text, 'interviewer', { ...defaultSettings, source: 'browser' }, callbacks, { clock })
   const staleEnd = synth.speak.mock.calls.at(-1).arguments[0].onend
   cancel()
   staleEnd()

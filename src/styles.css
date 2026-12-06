@@ -88,6 +88,8 @@ select, input, textarea {
 .preview-top, .stage-top { display: flex; justify-content: space-between; gap: 12px; color: var(--stage-muted); align-items: center; font-size: 12px; }
 .live { display: inline-flex; align-items: center; gap: 7px; color: #daecc6; font-weight: 700; }
 .live i { width: 7px; height: 7px; border-radius: 50%; background: #bbeb81; box-shadow: 0 0 13px #95dc6291; }
+.stage[data-paused="true"] * { animation-play-state: paused; }
+.stage[data-paused="true"] .live i { background: #edc577; box-shadow: none; }
 .preview-roles { display: flex; align-items: center; justify-content: space-evenly; gap: 10px; }
 .preview-actor { display: grid; justify-items: center; gap: 11px; font-size: 13px; font-weight: 700; color: #d8e2d8; }
 .portrait { display: block; object-fit: cover; border-radius: 50%; width: 90px; height: 90px; }

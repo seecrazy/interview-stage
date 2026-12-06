@@ -9,6 +9,7 @@
 | `src/main.tsx` | 首页、准备页、Hash 路由和持久化设置 |
 | `src/Stage.tsx`、`src/styles.css` | 双角色舞台、答题表单、动画、复盘和对话记录 |
 | `src/session.ts` | 纯状态机，阶段编号、发言所有权、倒计时与完成判定 |
+| `src/playback-clock.ts` | 支持暂停的会话时钟，统一控制推进、字幕和语音超时 |
 | `src/speech.ts`、`src/local-tts.mjs` | 音频播放器、设备语音、Gradio 传输、降级与超时 |
 | `scripts/record-audio.mjs` | 去重语音计划的合成、压缩、断点续跑和时长测量 |
 | `src/storage.ts` | 两套 localStorage 进度和掌握标记 |

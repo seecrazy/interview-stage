@@ -5,6 +5,7 @@ import candidateImage from './assets/candidate.jpg'
 import { questionLabels, recordingUrl, type Interview, type Ownership, type Role } from './data'
 import { sourceLabels } from './AudioSettings'
 import { createSession, currentTurn, reduceSession, type Line, type Phase } from './session'
+import { PlaybackClock } from './playback-clock'
 import { playLine, unlockSpeech, type Settings, type Source } from './speech'
 import { progressFor, type Progress } from './storage'
 import type { Completion } from './session'
@@ -33,43 +34,22 @@ function Actor({ role, status, label }: { role: Role; status: string; label: str
   )
 }
 
-function useClock(deadline: number | null, onEnd: () => void) {
-  const [now, setNow] = useState(Date.now)
+function usePlaybackTime(clock: PlaybackClock, active: boolean) {
+  const [, setNow] = useState(0)
   useEffect(() => {
-    if (deadline === null) return
-    setNow(Date.now())
-    const update = () => {
-      const time = Date.now()
-      setNow(time)
-      if (time >= deadline) onEnd()
-    }
-    const interval = window.setInterval(update, 100)
-    const timeout = window.setTimeout(update, Math.max(0, deadline - Date.now()))
-    return () => {
-      window.clearInterval(interval)
-      window.clearTimeout(timeout)
-    }
-  }, [deadline, onEnd])
-  return deadline === null ? 0 : Math.max(0, deadline - now)
+    if (!active) return
+    const interval = window.setInterval(() => setNow(clock.now()), 40)
+    return () => window.clearInterval(interval)
+  }, [clock, active])
+  return clock.now()
 }
 
-function useCaptions(line: Line | null, isPlaying: boolean, started: boolean, ended: boolean, speed: number) {
-  const [length, setLength] = useState(0)
-  useEffect(() => {
-    setLength(0)
-    if (!line || line.byUser || !isPlaying || !started || ended || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return
-    const began = performance.now()
-    const duration = spokenLineMs(line.text, speechRate(line.role, speed)) * 0.82
-    const interval = window.setInterval(() => {
-      const length = Math.min(line.text.length, Math.floor(line.text.length * (performance.now() - began) / duration))
-      setLength(length)
-      if (length === line.text.length) window.clearInterval(interval)
-    }, 40)
-    return () => window.clearInterval(interval)
-  }, [line, isPlaying, started, ended, speed])
+function visibleCaption(line: Line | null, elapsed: number | null, speed: number) {
   if (!line) return ''
-  return isPlaying && !ended && !line.byUser && !window.matchMedia('(prefers-reduced-motion: reduce)').matches
-    ? line.text.slice(0, length) : line.text
+  if (elapsed === null || line.byUser || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return line.text
+  const duration = spokenLineMs(line.text, speechRate(line.role, speed)) * 0.82
+  const length = Math.max(0, Math.floor(line.text.length * elapsed / duration))
+  return line.text.slice(0, length)
 }
 
 function roleStatus(phase: Phase, role: Role, started: boolean, ended: boolean) {
@@ -105,11 +85,12 @@ export function Stage({
   onComplete: (items: Completion[]) => void
   onMaster: (mode: Ownership, id: string) => void
 }) {
+  const [clock] = useState(() => new PlaybackClock())
   const [session, dispatch] = useReducer(reduceSession, undefined, () => createSession(interview, entry, startAt))
   const [draft, setDraft] = useState('')
   const [panel, setPanel] = useState<'review' | 'transcript'>('review')
   const [reviewId, setReviewId] = useState('')
-  const [playing, setPlaying] = useState<{ revision: number; source: Source; ended?: boolean }>()
+  const [playing, setPlaying] = useState<{ revision: number; source: Source; began: number; ended?: boolean }>()
   const [exiting, setExiting] = useState<Line | null>(null)
   const previousLine = useRef<Line | null>(null)
   const [audioNotice, setAudioNotice] = useState('')
@@ -119,22 +100,28 @@ export function Stage({
   const observerMode = useRef(entry === 'auto')
   const roomTitle = useRef<HTMLHeadingElement>(null)
 
-  const { index, phase, revision, line, ownership, deadline, step, completed } = session
+  const { index, phase, revision, line, ownership, deadline, step, completed, paused } = session
   const { round, question, roundIndex } = session.items[index]
   const isAnswering = phase === 'thinking' || phase === 'waiting'
   const isSpokenPhase = phase === 'asking' || phase === 'auto-answer' || phase === 'user-answer'
   const started = playing?.revision === revision
   const turn = currentTurn(session)
 
-  const advance = useCallback(() => dispatch({ type: 'advance', revision, now: Date.now() }), [revision])
-  const roundContinue = useCallback(() => dispatch({ type: 'continue', revision, now: Date.now() }), [revision])
-  const expire = useCallback(() => dispatch({ type: 'timeout', revision, now: Date.now() }), [revision])
-  const clockRemaining = useClock(deadline, expire)
+  const advance = useCallback(() => dispatch({ type: 'advance', revision, now: clock.now() }), [clock, revision])
+  const roundContinue = useCallback(() => dispatch({ type: 'continue', revision, now: clock.now() }), [clock, revision])
+  const expire = useCallback(() => dispatch({ type: 'timeout', revision, now: clock.now() }), [clock, revision])
+  const ended = started && !!playing.ended
+  const activeCaption = started && !ended && isSpokenPhase && !line?.byUser
+  const now = usePlaybackTime(clock, !paused && (deadline !== null || activeCaption))
+  const clockRemaining = deadline === null ? 0 : Math.max(0, deadline - now)
   const remaining = Math.min(clockRemaining, phase === 'waiting' ? session.waitingLeft : session.timeLeft)
   const canTakeOver = phase === 'auto-answer' && !!(session.timeLeft || session.waitingLeft)
   const handOff = ownership === 'user' && !canTakeOver
-  const ended = started && !!playing.ended
-  const caption = useCaptions(line, isSpokenPhase, started, ended, settings.speed)
+  const caption = visibleCaption(line, activeCaption ? now - playing.began : null, settings.speed)
+
+  useEffect(() => {
+    if (deadline !== null) return clock.after(deadline - clock.now(), expire)
+  }, [clock, deadline, expire])
 
   useEffect(() => {
     observerMode.current = ownership === 'auto'
@@ -152,9 +139,8 @@ export function Stage({
   useEffect(() => {
     setExiting(previousLine.current)
     previousLine.current = line
-    const timeout = window.setTimeout(() => setExiting(null), 200)
-    return () => window.clearTimeout(timeout)
-  }, [line])
+    return clock.after(200, () => setExiting(null))
+  }, [clock, line])
   useEffect(() => {
     if (completed.length) onComplete(completed)
   }, [completed, onComplete])
@@ -168,39 +154,36 @@ export function Stage({
 
   useEffect(() => {
     if (phase === 'intro' && ownership === 'auto') {
-      const timer = window.setTimeout(roundContinue, roundBriefingMs / settings.speed)
-      return () => window.clearTimeout(timer)
+      return clock.after(roundBriefingMs / settings.speed, roundContinue)
     }
     if (phase === 'nodding') {
-      const timer = window.setTimeout(advance, nextTurnPauseMs(step < question.followUps.length) / settings.speed)
-      return () => window.clearTimeout(timer)
+      return clock.after(nextTurnPauseMs(step < question.followUps.length) / settings.speed, advance)
     }
-  }, [phase, advance, ownership, roundContinue, settings.speed, question.followUps.length, step])
+  }, [clock, phase, advance, ownership, roundContinue, settings.speed, question.followUps.length, step])
 
   useEffect(() => {
     if (!line || !isSpokenPhase || audioSettingsOpen) return
     if (line.byUser && !settings.readAnswer) {
-      const timer = window.setTimeout(advance, 760)
-      return () => window.clearTimeout(timer)
+      return clock.after(760, advance)
     }
-    let began = performance.now()
-    let readingTimer: number | undefined
+    let began = clock.now()
+    let cancelReadingTimer = () => {}
     setPlaying(undefined)
     const stop = playLine(line.text, line.role, settings, {
       start: (source) => {
-        began = performance.now()
+        began = clock.now()
         if (source === settings.source || source === 'recorded') setAudioNotice('')
-        setPlaying({ revision, source })
+        setPlaying({ revision, source, began })
       },
       end: () => {
         // Keep fast audio and subtitles on the same observer schedule.
-        const additional = spokenLineMs(line.text, speechRate(line.role, settings.speed)) - (performance.now() - began)
+        const additional = spokenLineMs(line.text, speechRate(line.role, settings.speed)) - (clock.now() - began)
         if (!observerMode.current || line.byUser || additional <= 0) {
           advance()
           return
         }
         setPlaying((turn) => turn && { ...turn, ended: true })
-        readingTimer = window.setTimeout(advance, additional)
+        cancelReadingTimer = clock.after(additional, advance)
       },
       failure: (source) => {
         if (source === 'local') localFailed.current = true
@@ -211,18 +194,29 @@ export function Stage({
         }[source])
       },
     }, {
+      clock,
       useLocal: !localFailed.current,
       recording: line.byUser ? undefined : recordingUrl(line.role, line.text),
     })
     return () => {
       stop()
-      window.clearTimeout(readingTimer)
+      cancelReadingTimer()
     }
-  }, [advance, audioSettingsOpen, isSpokenPhase, line, revision, settings])
+  }, [advance, audioSettingsOpen, clock, isSpokenPhase, line, revision, settings])
 
   function switchOwnership(value: Ownership) {
     if (value !== ownership || canTakeOver) unlockSpeech(settings)
-    dispatch({ type: 'ownership', ownership: value, now: Date.now() })
+    dispatch({ type: 'ownership', ownership: value, now: clock.now() })
+  }
+
+  function togglePause() {
+    if (clock.paused) {
+      dispatch({ type: 'resume' })
+      clock.resume()
+    } else {
+      clock.pause()
+      dispatch({ type: 'pause' })
+    }
   }
 
   const [interviewerStatus, interviewerLabel] = roleStatus(phase, 'interviewer', started, ended)
@@ -248,7 +242,10 @@ export function Stage({
         {phase !== 'finished' && (
           <div className="room-controls">
             <label className="mode-state"><span />{ownership === 'user' ? '亲自面试' : '旁观学习'}</label>
-            <button className="button dark" type="button" onClick={() => switchOwnership(handOff ? 'auto' : 'user')}>
+            <button className={`button ${paused ? 'primary' : 'outline'}`} type="button" onClick={togglePause}>
+              {paused ? '继续面试' : '暂停面试'}
+            </button>
+            <button className="button dark" type="button" disabled={paused} onClick={() => switchOwnership(handOff ? 'auto' : 'user')}>
               {handOff ? '交还系统' : '接管作答'}
             </button>
           </div>
@@ -263,9 +260,9 @@ export function Stage({
       </ol>
 
       <div className="room-layout">
-        <section className="stage" aria-label="对话舞台">
+        <section className="stage" aria-label="对话舞台" data-paused={paused}>
           <div className="stage-top">
-            <span className="live"><i />{phase === 'finished' ? '面试结束' : '模拟面试进行中'}</span>
+            <span className="live" role="status"><i />{phase === 'finished' ? '面试结束' : paused ? '面试已暂停' : '模拟面试进行中'}</span>
             <span className="stage-counter">{phase === 'finished' ? session.items.length : index + 1} / {session.items.length} 题</span>
           </div>
           <div className="actors">
@@ -284,7 +281,7 @@ export function Stage({
               <div className="round-intro">
                 <h2>{round.label}</h2>
                 <p>{round.intro}</p>
-                <button className="button primary" type="button" onClick={roundContinue}>进入本轮 <span aria-hidden="true">→</span></button>
+                <button className="button primary" type="button" disabled={paused} onClick={roundContinue}>进入本轮 <span aria-hidden="true">→</span></button>
               </div>
             )}
             {phase === 'finished' && (
@@ -309,7 +306,7 @@ export function Stage({
           </div>
           <div className="stage-footer">
             <span>{audioNotice || (started ? sourceLabels[playing.source] : sourceLabels[settings.source])}</span>
-            {isSpokenPhase && <button className="text-button" type="button" onClick={advance}>跳过发言 <span aria-hidden="true">↠</span></button>}
+            {isSpokenPhase && <button className="text-button" type="button" disabled={paused} onClick={advance}>跳过发言 <span aria-hidden="true">↠</span></button>}
           </div>
           <div className={`composer-wrap ${isAnswering ? 'composer-open' : ''}`} aria-hidden={!isAnswering}>
             <div className="composer-inner">
@@ -326,8 +323,8 @@ export function Stage({
                 <textarea id="answer" rows={3} value={draft} maxLength={4000} disabled={!isAnswering}
                   placeholder="写下你的思路或代码…" onChange={(event) => setDraft(event.target.value)} />
                 <div className="composer-actions">
-                  <button className="text-button" type="button" disabled={!isAnswering} onClick={() => dispatch({ type: 'delegate', revision, now: Date.now() })}>查看系统作答</button>
-                  <button className="button primary" type="submit" disabled={!isAnswering || !draft.trim()}>提交回答 <span aria-hidden="true">→</span></button>
+                  <button className="text-button" type="button" disabled={!isAnswering || paused} onClick={() => dispatch({ type: 'delegate', revision, now: clock.now() })}>查看系统作答</button>
+                  <button className="button primary" type="submit" disabled={!isAnswering || paused || !draft.trim()}>提交回答 <span aria-hidden="true">→</span></button>
                 </div>
               </form>
             </div>

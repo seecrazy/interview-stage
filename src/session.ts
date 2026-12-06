@@ -13,6 +13,7 @@ export type Session = {
   step: number
   revision: number
   phase: Phase
+  paused: boolean
   ownership: Ownership
   timeLeft: number
   waitingLeft: number
@@ -25,6 +26,7 @@ export type Session = {
 
 type Action =
   | { type: 'continue' | 'advance' | 'timeout' | 'delegate'; revision: number; now: number }
+  | { type: 'pause' } | { type: 'resume' }
   | { type: 'ownership'; ownership: Ownership; now: number }
   | { type: 'submit'; revision: number; text: string }
 
@@ -34,7 +36,7 @@ export function createSession(interview: Interview, ownership: Ownership, startA
   const items = interview.rounds.flatMap((round, roundIndex) =>
     round.questions.map((question) => ({ round, question, roundIndex })))
   return {
-    items, index: startAt, step: 0, revision: 0, phase: 'intro', ownership,
+    items, index: startAt, step: 0, revision: 0, phase: 'intro', paused: false, ownership,
     timeLeft: items[startAt].question.thinkingTime * 1000,
     waitingLeft: 30_000, deadline: null, credit: emptyCredit(), line: null, lines: [], completed: [],
   }
@@ -105,8 +107,13 @@ function delegate(session: Session, now: number): Session {
 }
 
 export function reduceSession(session: Session, action: Action): Session {
+  if (session.phase === 'finished') return session
+  if (action.type === 'pause' || action.type === 'resume') {
+    const paused = action.type === 'pause'
+    return session.paused === paused ? session : { ...session, paused }
+  }
+  if (session.paused) return session
   if (action.type === 'ownership') {
-    if (session.phase === 'finished') return session
     if (session.phase === 'auto-answer' && action.ownership === 'user') {
       const next = { ...session, ownership: 'user' as const }
       if (!session.timeLeft && !session.waitingLeft) return next

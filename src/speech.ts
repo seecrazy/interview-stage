@@ -1,4 +1,5 @@
 import { speechRate, spokenLineMs } from './data/dialogue.mjs'
+import { PlaybackClock } from './playback-clock'
 import type { Role } from './data'
 import { readLocal, writeLocal } from './storage'
 import { gradioAudio, gradioUrl, localEndpoints, localFetchOptions, localUrl } from './local-tts.mjs'
@@ -71,25 +72,41 @@ type Callbacks = {
   failure: (source: Exclude<Source, 'silent'>) => void
 }
 
-function nativeSpeech(text: string, role: Role, rate: number, callbacks: Callbacks): () => void {
+function nativeSpeech(text: string, role: Role, rate: number, callbacks: Callbacks, clock: PlaybackClock): () => void {
   let disposed = false
+  let ownsPause = false
   let utterance: SpeechSynthesisUtterance | undefined
-  let watchdog = 0
   let keepAlive = 0
-  let voiceWait = 0
-  let startWatchdog = 0
+  let cancelWatchdog = () => {}
+  let cancelVoiceWait = () => {}
+  let cancelStartWatchdog = () => {}
+  const unsubscribe = clock.subscribe((paused) => {
+    if (!utterance) {
+      if (!paused && hasNativeSpeech()) voicesChanged()
+      return
+    }
+    if (paused) {
+      ownsPause = !speechSynthesis.paused
+      if (ownsPause) speechSynthesis.pause()
+    } else if (ownsPause) {
+      ownsPause = false
+      speechSynthesis.resume()
+    }
+  })
 
   const dispose = () => {
     if (disposed) return
     disposed = true
-    window.clearTimeout(watchdog)
-    window.clearTimeout(voiceWait)
-    window.clearTimeout(startWatchdog)
+    unsubscribe()
+    cancelWatchdog()
+    cancelVoiceWait()
+    cancelStartWatchdog()
     window.clearInterval(keepAlive)
     if (hasNativeSpeech()) speechSynthesis.removeEventListener('voiceschanged', voicesChanged)
     if (!utterance) return
     utterance.onstart = utterance.onend = utterance.onerror = null
     speechSynthesis.cancel()
+    if (ownsPause && speechSynthesis.paused) speechSynthesis.resume()
     utterance = undefined
   }
   const finish = (callback: () => void) => {
@@ -99,8 +116,8 @@ function nativeSpeech(text: string, role: Role, rate: number, callbacks: Callbac
   }
   const fail = () => finish(() => callbacks.failure('browser'))
   const speak = (voice: SpeechSynthesisVoice) => {
-    if (disposed || utterance) return
-    window.clearTimeout(voiceWait)
+    if (disposed || utterance || clock.paused) return
+    cancelVoiceWait()
     speechSynthesis.removeEventListener('voiceschanged', voicesChanged)
     try {
       utterance = new SpeechSynthesisUtterance(text)
@@ -110,19 +127,19 @@ function nativeSpeech(text: string, role: Role, rate: number, callbacks: Callbac
       utterance.rate = rate
       utterance.onstart = () => {
         if (disposed) return
-        window.clearTimeout(startWatchdog)
+        cancelStartWatchdog()
         callbacks.start('browser')
       }
       utterance.onend = () => finish(callbacks.end)
       utterance.onerror = fail
       keepAlive = window.setInterval(() => {
-        if (speechSynthesis.speaking && !speechSynthesis.paused) {
+        if (!clock.paused && speechSynthesis.speaking && !speechSynthesis.paused) {
           speechSynthesis.pause()
           speechSynthesis.resume()
         }
       }, 12_000)
-      watchdog = window.setTimeout(() => finish(callbacks.end), watchdogMs(text, rate))
-      startWatchdog = window.setTimeout(fail, 2300)
+      cancelWatchdog = clock.after(watchdogMs(text, rate), () => finish(callbacks.end))
+      cancelStartWatchdog = clock.after(2300, fail)
       speechSynthesis.speak(utterance)
     } catch {
       fail()
@@ -133,14 +150,14 @@ function nativeSpeech(text: string, role: Role, rate: number, callbacks: Callbac
     if (voice) speak(voice)
   }
   if (!hasNativeSpeech()) {
-    voiceWait = window.setTimeout(fail, 0)
+    cancelVoiceWait = clock.after(0, fail)
     return dispose
   }
   const voice = chooseVoice(role)
   if (voice) speak(voice)
   else {
     speechSynthesis.addEventListener('voiceschanged', voicesChanged)
-    voiceWait = window.setTimeout(fail, 500)
+    cancelVoiceWait = clock.after(500, fail)
   }
   return dispose
 }
@@ -179,17 +196,29 @@ export function requestLocalAudio(settings: Settings, text: string, role: Role, 
 
 function audioSpeech(
   text: string, rate: number, source: 'local' | 'recorded', timeout: number,
-  load: (signal: AbortSignal) => Promise<Response>, callbacks: Callbacks,
+  load: (signal: AbortSignal) => Promise<Response>, callbacks: Callbacks, clock: PlaybackClock,
 ): () => void {
   const controller = new AbortController()
   const audio = new Audio()
   let objectUrl: string | undefined
   let disposed = false
-  let timer = window.setTimeout(fail, timeout)
+  let started = false
+  let attempt = 0
+  let cancelTimer = clock.after(timeout, fail)
+  const unsubscribe = clock.subscribe((paused) => {
+    if (paused) {
+      attempt++
+      audio.pause()
+    } else {
+      void startPlayback()
+    }
+  })
+
   function dispose() {
     if (disposed) return
     disposed = true
-    window.clearTimeout(timer)
+    unsubscribe()
+    cancelTimer()
     controller.abort()
     audio.onended = audio.onerror = audio.onplaying = null
     audio.pause()
@@ -197,12 +226,27 @@ function audioSpeech(
     audio.load()
     if (objectUrl) URL.revokeObjectURL(objectUrl)
   }
+  function finish() {
+    if (disposed) return
+    dispose()
+    callbacks.end()
+  }
   function fail() {
     if (disposed) return
     dispose()
     callbacks.failure(source)
   }
-  async function play() {
+  async function startPlayback() {
+    if (!objectUrl || disposed || clock.paused) return
+    const currentAttempt = ++attempt
+    try {
+      await audio.play()
+    } catch {
+      // Pausing an element can reject its pending play promise.
+      if (attempt === currentAttempt) fail()
+    }
+  }
+  async function prepare() {
     try {
       const response = await load(controller.signal)
       if (!response.ok) throw new Error('TTS endpoint returned an error')
@@ -215,53 +259,58 @@ function audioSpeech(
       audio.src = objectUrl
       audio.playbackRate = rate
       audio.onplaying = () => {
-        if (disposed) return
-        window.clearTimeout(timer)
+        if (disposed || started || clock.paused) return
+        started = true
+        cancelTimer()
         const duration = Number.isFinite(audio.duration) ? audio.duration * 1000 / rate : 0
-        timer = window.setTimeout(() => {
-          if (disposed) return
-          dispose()
-          callbacks.end()
-        }, Math.max(watchdogMs(text, rate), duration + 3000))
+        cancelTimer = clock.after(Math.max(watchdogMs(text, rate), duration + 3000), finish)
         callbacks.start(source)
       }
-      audio.onended = () => {
-        if (disposed) return
-        dispose()
-        callbacks.end()
-      }
+      audio.onended = finish
       audio.onerror = fail
-      await audio.play()
+      void startPlayback()
     } catch {
       fail()
     }
   }
-  void play()
+  void prepare()
   return dispose
 }
 
 export function playLine(
   text: string, role: Role, settings: Settings, callbacks: Callbacks,
-  { useLocal = true, recording }: { useLocal?: boolean; recording?: string } = {},
+  { useLocal = true, recording, clock = new PlaybackClock() }: {
+    useLocal?: boolean; recording?: string; clock?: PlaybackClock
+  } = {},
 ): () => void {
   const rate = speechRate(role, settings.speed)
   let canceled = false
   let cleanup = () => {}
+  const pending: (() => void)[] = []
+  function notify(run: () => void) {
+    if (canceled) return
+    if (clock.paused) pending.push(clock.after(0, run))
+    else run()
+  }
+  const events: Callbacks = {
+    start: (source) => notify(() => callbacks.start(source)),
+    end: () => notify(callbacks.end),
+    failure: (source) => notify(() => callbacks.failure(source)),
+  }
   const silent = () => {
     if (canceled) return
-    const timer = window.setTimeout(callbacks.end, spokenLineMs(text, rate))
-    cleanup = () => window.clearTimeout(timer)
-    callbacks.start('silent')
+    cleanup = clock.after(spokenLineMs(text, rate), events.end)
+    events.start('silent')
   }
   const useBrowser = () => {
     if (canceled) return
     cleanup = nativeSpeech(text, role, rate, {
-      ...callbacks,
+      ...events,
       failure: (source) => {
-        callbacks.failure(source)
+        events.failure(source)
         silent()
       },
-    })
+    }, clock)
   }
   const useLive = () => {
     if (canceled) return
@@ -271,25 +320,26 @@ export function playLine(
     }
     cleanup = audioSpeech(text, rate, 'local', settings.localProtocol === 'gradio' ? 25_000 : 4500,
       (signal) => requestLocalAudio(settings, text, role, signal), {
-        ...callbacks,
+        ...events,
         failure: (source) => {
-          callbacks.failure(source)
+          events.failure(source)
           useBrowser()
         },
-      })
+      }, clock)
   }
   if (settings.source === 'silent') silent()
   else if (recording && (settings.source === 'recorded' || settings.source === 'local')) {
     cleanup = audioSpeech(text, rate, 'recorded', 4500, (signal) => fetch(recording, { signal }), {
-      ...callbacks,
+      ...events,
       failure: (source) => {
-        callbacks.failure(source)
+        events.failure(source)
         useLive()
       },
-    })
+    }, clock)
   } else useLive()
   return () => {
     canceled = true
     cleanup()
+    pending.forEach((cancel) => cancel())
   }
 }
