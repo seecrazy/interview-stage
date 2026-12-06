@@ -1,6 +1,7 @@
 import { mkdir, readdir, writeFile } from 'node:fs/promises'
 import { createHash } from 'node:crypto'
-import { candidateReply, recordingSample } from '../src/data/dialogue.mjs'
+import { candidateReply, recordingSample, viewingTimeSeconds } from '../src/data/dialogue.mjs'
+import { aiCases, closingCase, companyCases, experimentCase, javaCases, ownershipCase, sharedCases } from './case-work.mjs'
 import { aiCore, aiProjects, javaCore, javaProjects } from './questions.mjs'
 
 const groups = [
@@ -61,6 +62,15 @@ function pick(items, index) {
 }
 
 function makeQuestion(source, group, seq, thinkingTime) {
+  const extraThinking = { coding: 90, 'system-design': 65, 'project-deep-dive': 25 }[source.type] ?? 0
+  const answerTime = thinkingTime + extraThinking
+  if (source.followUps) {
+    return {
+      id: source.id, seq, type: source.type, topic: source.topic, question: source.question,
+      thinkingTime: answerTime, referenceAnswer: source.referenceAnswer, candidateAutoReply: source.candidateAutoReply,
+      followUps: source.followUps,
+    }
+  }
   const first = [source.followUp, source.followUpAnswer]
   const policy = lenses[group.id]
   const companyChain = source.id === 'orders' && redisChains[group.id]
@@ -77,10 +87,12 @@ function makeQuestion(source, group, seq, thinkingTime) {
     topic: source.topic,
     question: source.prompt,
     ...(source.type === 'project-deep-dive' ? { projectBackground: source.prompt.split('。')[0] + '。' } : {}),
-    thinkingTime,
+    thinkingTime: answerTime,
     referenceAnswer: source.summary + source.detail,
-    ...(seq % 4 ? { candidateAutoReply: source.summary } : {}),
-    followUps: [...followUps, ...extra].map(([question, referenceAnswer]) => ({ question, referenceAnswer })),
+    candidateAutoReply: source.summary + source.detail,
+    followUps: [...followUps, ...extra].map(([question, referenceAnswer]) => ({
+      question, referenceAnswer, candidateAutoReply: referenceAnswer,
+    })),
   }
 }
 
@@ -132,6 +144,47 @@ function selectQuestions(group, index) {
   ]
 }
 
+const roundFocus = {
+  basics: '从一段项目经历开始，明确个人职责、规模和结果，再核对基础与现场推演。',
+  scenarios: '根据新出现的指标和用户反馈缩小范围，给出验证、止损与恢复步骤。',
+  design: '先对齐约束，再讨论方案、代价、故障边界与上线验收。',
+  manager: '结合业务目标，说明优先级、协作和交接，最后留出反问时间。',
+}
+
+function rotated(items, index) {
+  const start = index % items.length
+  return [...items.slice(start), ...items.slice(0, start)]
+}
+
+function expandRounds(group, index, rounds) {
+  const isAI = group.id === 'ai'
+  const bank = isAI ? aiCases : javaCases
+  const core = isAI ? [...aiCore, ...javaCore.slice(0, 7)] : javaCore
+  const reservedIds = new Set(rounds.flatMap(([, , , questions]) => questions.map(({ id }) => id)))
+  const byKind = [
+    rotated(core.filter((question) => question.type === 'technical' && !reservedIds.has(question.id)), index),
+    rotated(core.filter((question) => question.type === 'system-design' && !reservedIds.has(question.id)), index),
+  ]
+  for (const source of [...byKind[0].slice(0, 5), ...byKind[1].slice(0, 2)]) {
+    const target = source.type === 'system-design' ? rounds.find((round) => round[0] === 'design') ?? rounds.at(-1)
+      : source.id.startsWith('cache') || ['jmm', 'gc', 'chm', 'spring', 'index', 'mvcc', 'pool'].includes(source.id)
+        ? rounds[0] : rounds[1]
+    target[3].push(source)
+  }
+  const cases = [...rotated(bank, index), ...rotated(sharedCases, index), experimentCase, companyCases[group.id]]
+  const designRound = rounds.find((round) => round[0] === 'design') ?? rounds.at(-1)
+  const opsRound = rounds.find((round) => round[0] === 'scenarios') ?? rounds[1]
+  const managementRound = rounds.find((round) => round[0] === 'manager')
+  for (const item of cases) {
+    const target = item.category === 'foundation' ? rounds[0]
+      : managementRound && ['case-release', 'case-timeline', 'case-budget', 'case-authz'].includes(item.id) ? managementRound
+      : item.category === 'operations' ? opsRound : designRound
+    target[3].push(item)
+  }
+  rounds.at(-1)[3].push(ownershipCase, closingCase)
+  return rounds
+}
+
 function makeInterview(group, index) {
   const isAI = group.id === 'ai'
   const [company, short] = group.id === 'other' ? pick(otherCompanies, index) : [group.name, group.short]
@@ -139,21 +192,47 @@ function makeInterview(group, index) {
   const track = isAI ? 'ai-backend' : 'java-backend'
   const id = [group.id, 'backend', String(index + 1).padStart(3, '0')].join('-')
   const difficulty = index % 5 === 2 ? 'expert' : index % 3 === 1 ? 'normal' : 'hard'
+  const selected = selectQuestions(group, index)
+  const topics = [selected[0][3][0].topic, selected[1][3][0].topic]
   let seq = 0
-  const rounds = selectQuestions(group, index).map(([roundType, label, time, sources]) => {
+  const rounds = expandRounds(group, index, selected).map(([roundType, label, time, sources]) => {
     const thinkingTime = time + (difficulty === 'normal' ? 10 : difficulty === 'expert' ? -10 : 0)
-    return {
+    const round = {
       roundType, label, thinkingTime,
-      intro: `本轮模拟${isAI ? ' AI 应用后端' : company}${label}。请按${group.style}的思路展开回答。`,
+      intro: `本轮模拟${isAI ? ' AI 应用后端' : company}${label}。${roundFocus[roundType]}评估重点是${group.style}。`,
       questions: sources.map((q) => makeQuestion(q, group, ++seq, thinkingTime)),
     }
+    return { ...round, estimatedSeconds: viewingTimeSeconds([round]) }
   })
-  const topics = [rounds[0].questions[0].topic, rounds[1].questions[0].topic]
+  const estimatedSeconds = viewingTimeSeconds(rounds)
+  if (estimatedSeconds <= 40 * 60) throw new Error(`${id} has only ${estimatedSeconds}s of content`)
   return {
     id, company, short, role, track, difficulty, topics, rounds, group: group.id,
-    questionCount: seq, roundCount: rounds.length, color: group.colors, number: index + 1,
+    estimatedSeconds, questionCount: seq, roundCount: rounds.length, color: group.colors, number: index + 1,
     title: topics.join(' · '),
   }
+}
+
+function packChunk(interviews) {
+  const definitions = []
+  const references = new Map()
+  const compact = interviews.map((interview) => ({
+    ...interview,
+    rounds: interview.rounds.map((round) => ({
+      ...round,
+      questions: round.questions.map(({ seq, thinkingTime, ...body }) => {
+        const key = JSON.stringify(body)
+        let definition = references.get(key)
+        if (definition === undefined) {
+          definition = definitions.length
+          definitions.push(body)
+          references.set(key, definition)
+        }
+        return { definition, seq, thinkingTime }
+      }),
+    })),
+  }))
+  return { definitions, interviews: compact }
 }
 
 const folder = new URL('../src/data/generated/', import.meta.url)
@@ -167,7 +246,7 @@ const record = (role, text) => {
 record('interviewer', recordingSample)
 for (const group of groups) {
   const interviews = Array.from({ length: group.count }, (_, index) => makeInterview(group, index))
-  await writeFile(new URL(group.id + '.json', folder), JSON.stringify(interviews))
+  await writeFile(new URL(group.id + '.json', folder), JSON.stringify(packChunk(interviews)))
   for (const { rounds, ...metadata } of interviews) {
     catalog.push(metadata)
     for (const round of rounds) {

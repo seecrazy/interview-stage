@@ -1,3 +1,4 @@
+import { speechRate, spokenLineMs } from './data/dialogue.mjs'
 import type { Role } from './data'
 import { readLocal, writeLocal } from './storage'
 import { gradioAudio, gradioUrl, localEndpoints, localFetchOptions, localUrl } from './local-tts.mjs'
@@ -52,10 +53,7 @@ export function unlockSpeech(settings: Settings) {
   }
 }
 
-const styles = {
-  interviewer: { pitch: 0.86, rate: 1.13 },
-  candidate: { pitch: 1.04, rate: 0.95 },
-}
+const pitches = { interviewer: 0.86, candidate: 1.04 }
 const chineseVoices = () => speechSynthesis.getVoices().filter((v) => v.localService && /^zh(?:[-_]|$)/i.test(v.lang))
 
 function chooseVoice(role: Role): SpeechSynthesisVoice | undefined {
@@ -63,12 +61,8 @@ function chooseVoice(role: Role): SpeechSynthesisVoice | undefined {
   return role === 'candidate' ? chinese.find((voice) => voice.voiceURI !== chinese[0]?.voiceURI) ?? chinese[0] : chinese[0]
 }
 
-function estimatedMs(text: string, rate: number) {
-  return Math.round(Array.from(text).length / (12 * rate) * 1000)
-}
-
 function watchdogMs(text: string, rate: number) {
-  return Math.max(4000, estimatedMs(text, rate) + 10_000)
+  return Math.max(4000, spokenLineMs(text, rate) + 10_000)
 }
 
 type Callbacks = {
@@ -112,7 +106,7 @@ function nativeSpeech(text: string, role: Role, rate: number, callbacks: Callbac
       utterance = new SpeechSynthesisUtterance(text)
       utterance.voice = voice
       utterance.lang = voice.lang
-      utterance.pitch = styles[role].pitch
+      utterance.pitch = pitches[role]
       utterance.rate = rate
       utterance.onstart = () => {
         if (disposed) return
@@ -250,12 +244,12 @@ export function playLine(
   text: string, role: Role, settings: Settings, callbacks: Callbacks,
   { useLocal = true, recording }: { useLocal?: boolean; recording?: string } = {},
 ): () => void {
-  const rate = Math.min(2, Math.max(0.5, styles[role].rate * settings.speed))
+  const rate = speechRate(role, settings.speed)
   let canceled = false
   let cleanup = () => {}
   const silent = () => {
     if (canceled) return
-    const timer = window.setTimeout(callbacks.end, Math.max(650, estimatedMs(text, rate)))
+    const timer = window.setTimeout(callbacks.end, spokenLineMs(text, rate))
     cleanup = () => window.clearTimeout(timer)
     callbacks.start('silent')
   }

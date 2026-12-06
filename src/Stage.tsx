@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useReducer, useRef, useState, type CSSProperties } from 'react'
 import interviewerImage from './assets/interviewer.jpg'
+import { nextTurnPauseMs, roundBriefingMs, speechRate, spokenLineMs } from './data/dialogue.mjs'
 import candidateImage from './assets/candidate.jpg'
 import { questionLabels, recordingUrl, type Interview, type Ownership, type Role } from './data'
 import { sourceLabels } from './AudioSettings'
@@ -52,25 +53,31 @@ function useClock(deadline: number | null, onEnd: () => void) {
   return deadline === null ? 0 : Math.max(0, deadline - now)
 }
 
-function useCaptions(line: Line | null, isPlaying: boolean, started: boolean, speed: number) {
+function useCaptions(line: Line | null, isPlaying: boolean, started: boolean, ended: boolean, speed: number) {
   const [length, setLength] = useState(0)
   useEffect(() => {
     setLength(0)
-    if (!line || line.byUser || !isPlaying || !started) return
+    if (!line || line.byUser || !isPlaying || !started || ended || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return
     const began = performance.now()
+    const duration = spokenLineMs(line.text, speechRate(line.role, speed)) * 0.82
     const interval = window.setInterval(() => {
-      setLength(Math.floor((performance.now() - began) * 0.043 * speed))
-    }, 28)
+      const length = Math.min(line.text.length, Math.floor(line.text.length * (performance.now() - began) / duration))
+      setLength(length)
+      if (length === line.text.length) window.clearInterval(interval)
+    }, 40)
     return () => window.clearInterval(interval)
-  }, [line, isPlaying, started, speed])
+  }, [line, isPlaying, started, ended, speed])
   if (!line) return ''
-  return isPlaying && !line.byUser && !window.matchMedia('(prefers-reduced-motion: reduce)').matches
+  return isPlaying && !ended && !line.byUser && !window.matchMedia('(prefers-reduced-motion: reduce)').matches
     ? line.text.slice(0, length) : line.text
 }
 
-function roleStatus(phase: Phase, role: Role, started: boolean) {
+function roleStatus(phase: Phase, role: Role, started: boolean, ended: boolean) {
   if (role === 'interviewer') {
-    if (phase === 'asking') return started ? ['speaking', '正在提问'] : ['idle', '准备提问']
+    if (phase === 'asking') {
+      if (ended) return ['idle', '已提问']
+      return started ? ['speaking', '正在提问'] : ['idle', '准备提问']
+    }
     if (phase === 'nodding') return ['nodding', '正在思考追问']
     if (phase === 'waiting') return ['waiting', '等待回答']
     if (phase === 'thinking' || phase.endsWith('-answer')) return ['listening', '正在倾听']
@@ -78,7 +85,10 @@ function roleStatus(phase: Phase, role: Role, started: boolean) {
     if (phase === 'thinking' || phase === 'waiting') return ['thinking', '正在思考']
     if (phase === 'asking') return ['listening', '正在倾听']
     if (phase === 'user-answer') return ['speaking', '已发言']
-    if (phase === 'auto-answer') return started ? ['speaking', '正在作答'] : ['idle', '准备作答']
+    if (phase === 'auto-answer') {
+      if (ended) return ['idle', '已作答']
+      return started ? ['speaking', '正在作答'] : ['idle', '准备作答']
+    }
   }
   return ['idle', '待命']
 }
@@ -99,12 +109,14 @@ export function Stage({
   const [draft, setDraft] = useState('')
   const [panel, setPanel] = useState<'review' | 'transcript'>('review')
   const [reviewId, setReviewId] = useState('')
-  const [playing, setPlaying] = useState<{ revision: number; source: Source }>()
+  const [playing, setPlaying] = useState<{ revision: number; source: Source; ended?: boolean }>()
   const [exiting, setExiting] = useState<Line | null>(null)
   const previousLine = useRef<Line | null>(null)
   const [audioNotice, setAudioNotice] = useState('')
   const localFailed = useRef(false)
   const transcript = useRef<HTMLDivElement>(null)
+  const questionList = useRef<HTMLOListElement>(null)
+  const observerMode = useRef(entry === 'auto')
   const roomTitle = useRef<HTMLHeadingElement>(null)
 
   const { index, phase, revision, line, ownership, deadline, step, completed } = session
@@ -121,7 +133,19 @@ export function Stage({
   const remaining = Math.min(clockRemaining, phase === 'waiting' ? session.waitingLeft : session.timeLeft)
   const canTakeOver = phase === 'auto-answer' && !!(session.timeLeft || session.waitingLeft)
   const handOff = ownership === 'user' && !canTakeOver
-  const caption = useCaptions(line, isSpokenPhase, started, settings.speed)
+  const ended = started && !!playing.ended
+  const caption = useCaptions(line, isSpokenPhase, started, ended, settings.speed)
+
+  useEffect(() => {
+    observerMode.current = ownership === 'auto'
+  }, [ownership])
+  useEffect(() => {
+    const list = questionList.current
+    const current = list?.querySelector<HTMLLIElement>('[data-current="true"]')
+    if (!list || !current) return
+    const bottom = current.offsetTop + current.offsetHeight
+    if (bottom > list.scrollTop + list.clientHeight) list.scrollTop = bottom - list.clientHeight
+  }, [index, panel])
 
   useEffect(() => roomTitle.current?.focus(), [])
   useEffect(() => setDraft(''), [index, step])
@@ -144,11 +168,11 @@ export function Stage({
 
   useEffect(() => {
     if (phase === 'intro' && ownership === 'auto') {
-      const timer = window.setTimeout(roundContinue, 1550 / settings.speed)
+      const timer = window.setTimeout(roundContinue, roundBriefingMs / settings.speed)
       return () => window.clearTimeout(timer)
     }
     if (phase === 'nodding') {
-      const timer = window.setTimeout(advance, (step < question.followUps.length ? 360 : 640) / settings.speed)
+      const timer = window.setTimeout(advance, nextTurnPauseMs(step < question.followUps.length) / settings.speed)
       return () => window.clearTimeout(timer)
     }
   }, [phase, advance, ownership, roundContinue, settings.speed, question.followUps.length, step])
@@ -159,9 +183,25 @@ export function Stage({
       const timer = window.setTimeout(advance, 760)
       return () => window.clearTimeout(timer)
     }
-    return playLine(line.text, line.role, settings, {
-      start: (source) => setPlaying({ revision, source }),
-      end: advance,
+    let began = performance.now()
+    let readingTimer: number | undefined
+    setPlaying(undefined)
+    const stop = playLine(line.text, line.role, settings, {
+      start: (source) => {
+        began = performance.now()
+        if (source === settings.source || source === 'recorded') setAudioNotice('')
+        setPlaying({ revision, source })
+      },
+      end: () => {
+        // Keep fast audio and subtitles on the same observer schedule.
+        const additional = spokenLineMs(line.text, speechRate(line.role, settings.speed)) - (performance.now() - began)
+        if (!observerMode.current || line.byUser || additional <= 0) {
+          advance()
+          return
+        }
+        setPlaying((turn) => turn && { ...turn, ended: true })
+        readingTimer = window.setTimeout(advance, additional)
+      },
       failure: (source) => {
         if (source === 'local') localFailed.current = true
         setAudioNotice({
@@ -174,6 +214,10 @@ export function Stage({
       useLocal: !localFailed.current,
       recording: line.byUser ? undefined : recordingUrl(line.role, line.text),
     })
+    return () => {
+      stop()
+      window.clearTimeout(readingTimer)
+    }
   }, [advance, audioSettingsOpen, isSpokenPhase, line, revision, settings])
 
   function switchOwnership(value: Ownership) {
@@ -181,8 +225,8 @@ export function Stage({
     dispatch({ type: 'ownership', ownership: value, now: Date.now() })
   }
 
-  const [interviewerStatus, interviewerLabel] = roleStatus(phase, 'interviewer', started)
-  const [candidateStatus, candidateLabel] = roleStatus(phase, 'candidate', started)
+  const [interviewerStatus, interviewerLabel] = roleStatus(phase, 'interviewer', started, ended)
+  const [candidateStatus, candidateLabel] = roleStatus(phase, 'candidate', started, ended)
   const reviewed = session.items.find((item) => item.question.id === reviewId)?.question ?? question
   const finishedIds = new Set(completed.map((item) => item.questionId))
   const modeProgress = progressFor(progress, ownership, interview.id)
@@ -191,7 +235,7 @@ export function Stage({
   const total = Math.round(question.thinkingTime * (step ? 0.6 : 1)) * 1000
   const time = phase === 'waiting' ? 30_000 : total
   const ring = { '--remaining': `${Math.min(100, remaining * 100 / time)}%` } as CSSProperties
-  const spoken = isSpokenPhase && (started || line?.byUser)
+  const spoken = isSpokenPhase && !ended && (started || line?.byUser)
 
   return (
     <main className="room wrap" id="main-content">
@@ -305,9 +349,9 @@ export function Stage({
           ) : (
             <div className="review">
               <span className="small-label">{round.label}</span>
-              <ol className="question-list">
+              <ol className="question-list" ref={questionList}>
                 {session.items.map(({ question: entry }, i) => (
-                  <li key={entry.id}>
+                  <li key={entry.id} data-current={i === index}>
                     <button type="button" className={entry.id === reviewed.id ? 'selected-question' : ''}
                       disabled={i > index && phase !== 'finished'} onClick={() => setReviewId(entry.id)}>
                       <span>{finishedIds.has(entry.id) ? '✓' : String(i + 1).padStart(2, '0')}</span>

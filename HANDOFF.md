@@ -12,13 +12,14 @@
 | `src/speech.ts`、`src/local-tts.mjs` | 音频播放器、设备语音、Gradio 传输、降级与超时 |
 | `scripts/record-audio.mjs` | 去重语音计划的合成、压缩和断点续跑 |
 | `src/storage.ts` | 两套 localStorage 进度和掌握标记 |
-| `scripts/questions.mjs`、`scripts/generate.mjs` | 核心题、追问链、场次编排和分块生成 |
+| `scripts/questions.mjs`、`scripts/case-work.mjs`、`scripts/generate.mjs` | 核心题、深挖案例、场次编排和分块生成 |
+| `src/data/dialogue.mjs`、`src/data/chunk.mjs` | 实际台词、观看时长估算、场次分块还原 |
 | `scripts/app.test.mjs` | 内容、状态机、进度和语音回归 |
 | `.github/workflows/deploy.yml` | Node 20 测试、构建和 Pages 官方部署 |
 
 ## 接续维护
 
-题库在 `dev`、`test` 和 `build` 前生成。修改核心题与编排脚本后，运行 `npm test` 核验场次、同场题目 ID、追问和答复。已发布的场次 ID 与题目 ID 会被进度引用，调整题序时应保留这些 ID。
+题库在 `dev`、`test` 和 `build` 前生成。修改核心题与编排脚本后，运行 `npm test` 核验场次、同场题目 ID、追问和答复。每场按 1× 单独校验纯台词超过 40 分钟。已发布的场次 ID 与题目 ID 会被进度引用，调整题序时应保留这些 ID。
 
 当前采用原生 Hash API 实现路由，舞台转场使用 CSS。开发时 npm 网络不可用，现有缓存仅覆盖 React、Vite 和 TypeScript 等基础依赖。两处的行为分别由 `main.tsx` 和 `Stage.tsx` 接管。
 

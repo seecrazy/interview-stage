@@ -1,7 +1,7 @@
 import { StrictMode, useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { createRoot } from 'react-dom/client'
 import { AudioSettings, sourceLabels } from './AudioSettings'
-import { catalog, difficultyLabels, loadInterview, tracks, type Interview, type InterviewCard, type Ownership } from './data'
+import { catalog, difficultyLabels, formatWatchingTime, loadInterview, tracks, type Interview, type InterviewCard, type Ownership } from './data'
 import { Portrait, Stage } from './Stage'
 import type { Completion } from './session'
 import { readSettings, unlockSpeech, writeSettings, type Settings } from './speech'
@@ -89,7 +89,8 @@ function InterviewTile({ entry, progress }: { entry: InterviewCard; progress: Pr
       </div>
       <p className="card-company">{entry.company}{entry.group === 'ai' ? '' : ` · ${entry.role}`}</p>
       <h3>{entry.title}</h3>
-      <p className="card-distribution">{entry.roundCount} 轮 <span>·</span> {entry.questionCount} 题</p>
+      <p className="card-distribution">{entry.roundCount} 轮 <span>·</span> {entry.questionCount} 题 <span>·</span>
+        <strong title="按 1× 旁观估算">{formatWatchingTime(entry.estimatedSeconds)}</strong></p>
       <div className="card-footer">
         <span>已参与 {interactive.done.length}/{entry.questionCount}</span>
         <span>{observer.fullyObserved.length === entry.questionCount ? '✓ 已观看' : `已旁观 ${observer.done.length}/${entry.questionCount}`}</span>
@@ -217,8 +218,9 @@ function InterviewRoute({ card, progress, settings, mutateProgress, audioSetting
           <p className="room-meta">{card.company} <span>／</span> {card.role}</p>
           <h1>{card.title}</h1>
           <p className="card-distribution">{card.roundCount} 轮 <span>·</span> {card.questionCount} 题 <span>·</span> {difficultyLabels[card.difficulty]}</p>
+          <p className="prepare-duration"><strong>{formatWatchingTime(card.estimatedSeconds)}</strong> · 1× 旁观全场</p>
           <ol className="prepare-rounds">
-            {data.rounds.map((round) => <li key={round.label}><strong>{round.label}</strong><span>{round.questions.length} 题</span></li>)}
+            {data.rounds.map((round) => <li key={round.label}><strong>{round.label}</strong><span>{round.questions.length} 题 · {formatWatchingTime(round.estimatedSeconds)}</span></li>)}
           </ol>
         </div>
         <div className="prepare-panel">

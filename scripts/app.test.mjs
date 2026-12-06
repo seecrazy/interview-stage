@@ -2,11 +2,17 @@ import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { mock, test } from 'node:test'
 import ts from 'typescript'
-import { candidateReply, recordingSample } from '../src/data/dialogue.mjs'
+import { unpackInterview } from '../src/data/chunk.mjs'
+import { candidateReply, recordingSample, spokenLineMs, speechRate, viewingTimeSeconds } from '../src/data/dialogue.mjs'
 
 const project = new URL('../', import.meta.url)
 async function json(name) {
   return JSON.parse(await readFile(new URL(`src/data/generated/${name}.json`, project), 'utf8'))
+}
+
+async function interviewsIn(group) {
+  const chunk = await json(group)
+  return chunk.interviews.map(({ id }) => unpackInterview(chunk, id))
 }
 
 async function importTypeScript(name, dependencies = {}) {
@@ -21,13 +27,14 @@ async function importTypeScript(name, dependencies = {}) {
   return { exports: await import(url), url }
 }
 
-const [interview] = await json('bytedance')
+const [interview] = await interviewsIn('bytedance')
 const { exports: { createSession, currentTurn, reduceSession } } = await importTypeScript('session', { './data/dialogue.mjs': new URL('src/data/dialogue.mjs', project).href })
 const storageModule = await importTypeScript('storage')
 const { recordCompletions, toggleMastered, progressFor } = storageModule.exports
 const { exports: { defaultSettings, localEndpoints, localRequest, playLine, readSettings, requestLocalAudio } } = await importTypeScript('speech', {
   './storage': storageModule.url,
   './local-tts.mjs': new URL('src/local-tts.mjs', project).href,
+  './data/dialogue.mjs': new URL('src/data/dialogue.mjs', project).href,
 })
 
 function dispatch(session, type, now = 0) {
@@ -41,7 +48,7 @@ test('catalog generates 104 distinct scripts with complete question IDs and foll
   const groups = [...new Set(catalog.map((entry) => entry.group))]
   assert.equal(groups.length, 5)
   for (const group of groups) {
-    const chunk = await json(group)
+    const chunk = await interviewsIn(group)
     const signatures = new Set()
     for (const item of chunk) {
       const questions = item.rounds.flatMap((round) => round.questions)
@@ -54,11 +61,33 @@ test('catalog generates 104 distinct scripts with complete question IDs and foll
         assert.equal(question.seq, i + 1)
         assert(question.referenceAnswer && question.followUps.every((turn) => turn.question && turn.referenceAnswer))
         if (question.type === 'project-deep-dive') assert(question.followUps.length >= 2)
-        if (question.type === 'coding') assert(question.followUps.at(-1).question.includes('数据量放大 10 倍'))
+        if (question.type === 'coding') assert(/(?:放大|翻)\s*(?:10|十)\s*倍/.test(question.followUps.at(-1).question))
       }
       signatures.add(questions.map((q) => q.id).join('|'))
     }
     assert.equal(signatures.size, chunk.length)
+  }
+})
+
+test('every interview exceeds 40 minutes of spoken content alone at normal speed', async () => {
+  const catalog = await json('catalog')
+  const groups = new Set(catalog.map((entry) => entry.group))
+  for (const group of groups) {
+    for (const interview of await interviewsIn(group)) {
+      const questions = interview.rounds.flatMap((round) => round.questions)
+      const types = new Set(questions.map((question) => question.type))
+      assert.deepEqual([...types].sort(), ['closing', 'coding', 'project-deep-dive', 'system-design', 'technical'])
+      assert.equal(questions.at(-1).type, 'closing')
+      assert(questions.filter((question) => question.followUps.length >= 4).length >= 14)
+      const spokenMs = questions.flatMap((question) => [question, ...question.followUps]).reduce(
+        (time, turn) => time + spokenLineMs(turn.question, speechRate('interviewer', 1))
+          + spokenLineMs(candidateReply(turn), speechRate('candidate', 1)), 0,
+      )
+      assert(spokenMs > 40 * 60_000, `${interview.id}: ${spokenMs} spoken ms`)
+      assert.equal(interview.estimatedSeconds, viewingTimeSeconds(interview.rounds))
+      assert.equal(catalog.find(({ id }) => id === interview.id).estimatedSeconds, interview.estimatedSeconds)
+      for (const round of interview.rounds) assert.equal(round.estimatedSeconds, viewingTimeSeconds([round]))
+    }
   }
 })
 
@@ -71,7 +100,7 @@ test('the recording plan covers the exact dialogue used at runtime and indexes o
   const expected = new Set([JSON.stringify(['interviewer', recordingSample])])
   const groups = new Set((await json('catalog')).map((entry) => entry.group))
   for (const group of groups) {
-    for (const scene of await json(group)) {
+    for (const scene of await interviewsIn(group)) {
       for (const round of scene.rounds) {
         for (const question of round.questions) {
           for (const turn of [question, ...question.followUps]) {
@@ -159,7 +188,8 @@ test('a mixed question earns credit independently without becoming fully observe
 
 test('observer plays through every introduction and every follow-up to completion', () => {
   let state = createSession(interview, 'auto', 0)
-  for (let i = 0; i < 200 && state.phase !== 'finished'; i++) {
+  const exchanges = state.items.reduce((total, { question }) => total + 1 + question.followUps.length, 0)
+  for (let i = 0; i < exchanges * 3 + interview.roundCount && state.phase !== 'finished'; i++) {
     state = dispatch(state, state.phase === 'intro' ? 'continue' : 'advance')
   }
   assert.equal(state.phase, 'finished')

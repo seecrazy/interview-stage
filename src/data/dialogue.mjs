@@ -4,3 +4,49 @@ export function candidateReply(turn) {
 }
 
 export const recordingSample = '你好，欢迎来到面试现场。'
+
+// Shared by the catalog estimate and normal-speed playback. Include Latin terms
+// and punctuation without treating every byte of an acronym as a Chinese word.
+export const roundBriefingMs = 6000
+
+/** @param {boolean} followUp */
+export function nextTurnPauseMs(followUp) {
+  return followUp ? 1050 : 1650
+}
+
+/** @param {'interviewer' | 'candidate'} role @param {number} speed */
+export function speechRate(role, speed) {
+  return Math.min(2, Math.max(0.5, (role === 'interviewer' ? 1.13 : 0.95) * speed))
+}
+
+/** @param {string} text @param {number} rate */
+export function spokenLineMs(text, rate) {
+  const tokens = text.match(/[A-Za-z]+|[0-9]+|[^\s]/gu) ?? []
+  let units = 0
+  for (const token of tokens) {
+    if (/^[A-Z]{2,}$/.test(token)) units += token.length
+    else if (/^[A-Za-z]+$/.test(token)) units += Math.max(1, Math.ceil(token.length / 3))
+    else if (/^[0-9]+$/.test(token)) units += token.length
+    else if (/[。？！?!]/.test(token)) units += 1.5
+    else if (/[，、：；,.]/.test(token)) units += 0.55
+    else units += 1
+  }
+  return Math.max(650, Math.round(units / (6.5 * rate) * 1000))
+}
+
+/** @param {{ questions: Array<{question: string, referenceAnswer: string, candidateAutoReply?: string, followUps: Array<{question: string, referenceAnswer: string, candidateAutoReply?: string}>}> }[]} rounds */
+export function viewingTimeSeconds(rounds) {
+  let time = 0
+  for (const round of rounds) {
+    time += roundBriefingMs
+    for (const question of round.questions) {
+      const exchanges = [question, ...question.followUps]
+      for (const [index, exchange] of exchanges.entries()) {
+        time += spokenLineMs(exchange.question, speechRate('interviewer', 1))
+        time += spokenLineMs(candidateReply(exchange), speechRate('candidate', 1))
+        time += nextTurnPauseMs(index < exchanges.length - 1)
+      }
+    }
+  }
+  return Math.ceil(time / 1000)
+}
