@@ -1,7 +1,9 @@
+import { recordingUrl } from './data'
+import { recordingSample } from './data/dialogue.mjs'
 import { useEffect, useRef, useState } from 'react'
 import { localEndpoints, playLine, unlockSpeech, validateLocalSettings, type Settings, type Source } from './speech'
 
-export const sourceLabels: Record<Source, string> = { browser: '浏览器语音', local: '本地 TTS', silent: '静音字幕' }
+export const sourceLabels: Record<Source, string> = { recorded: '预合成语音', browser: '浏览器语音', local: '本地 TTS', silent: '静音字幕' }
 
 export function AudioSettings({
   settings, onSave, onClose,
@@ -53,12 +55,13 @@ export function AudioSettings({
     unlockSpeech(draft)
     setTesting(true)
     setNotice('正在准备试听…')
-    cancelTest.current = playLine('语音测试。欢迎来到面试现场。', 'interviewer', draft, {
+    const text = draft.source === 'recorded' ? recordingSample : '语音测试。欢迎来到面试现场。'
+    cancelTest.current = playLine(text, 'interviewer', draft, {
       start: (source) => setNotice(source === draft.source
         ? `正在使用${sourceLabels[source]}` : `所选音源不可用，已切换到${sourceLabels[source]}`),
       failure: (source) => setNotice(`${sourceLabels[source]}不可用，正在降级…`),
       end: () => setTesting(false),
-    })
+    }, { recording: draft.source === 'recorded' ? recordingUrl('interviewer', text) : undefined })
   }
 
   return (

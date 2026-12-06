@@ -249,7 +249,7 @@ function App() {
   const progressRef = useRef(progress)
   const [settings, setSettings] = useState(readSettings)
   const [audioSettingsOpen, setAudioSettingsOpen] = useState(false)
-  const [lastSource, setLastSource] = useState<Settings['source']>(() => settings.source === 'silent' ? 'browser' : settings.source)
+  const [lastSource, setLastSource] = useState<Settings['source']>(() => settings.source === 'silent' ? 'recorded' : settings.source)
 
   useEffect(() => {
     const reload = () => {

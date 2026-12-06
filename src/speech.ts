@@ -1,7 +1,10 @@
 import type { Role } from './data'
 import { readLocal, writeLocal } from './storage'
+import { gradioAudio, gradioUrl, localEndpoints, localFetchOptions, localUrl } from './local-tts.mjs'
 
-export type Source = 'browser' | 'local' | 'silent'
+export { localEndpoints } from './local-tts.mjs'
+
+export type Source = 'recorded' | 'browser' | 'local' | 'silent'
 export type Settings = {
   source: Source
   endpoint: string
@@ -12,14 +15,9 @@ export type Settings = {
   speed: number
   readAnswer: boolean
 }
-const localOrigin = 'http://192.168.1.68:50001'
-export const localEndpoints = {
-  gradio: localOrigin + '/gradio_api/call/generate_audio',
-  audio: localOrigin + '/tts',
-}
 
 export const defaultSettings: Settings = {
-  source: 'browser', endpoint: localEndpoints.gradio, localProtocol: 'gradio', method: 'POST',
+  source: 'recorded', endpoint: localEndpoints.gradio, localProtocol: 'gradio', method: 'POST',
   textField: 'text', extra: '', speed: 1, readAnswer: false,
 }
 const key = 'interview-stage.audio.v1'
@@ -76,7 +74,7 @@ function watchdogMs(text: string, rate: number) {
 type Callbacks = {
   start: (source: Source) => void
   end: () => void
-  failure: (source: 'local' | 'browser') => void
+  failure: (source: Exclude<Source, 'silent'>) => void
 }
 
 function nativeSpeech(text: string, role: Role, rate: number, callbacks: Callbacks): () => void {
@@ -153,25 +151,6 @@ function nativeSpeech(text: string, role: Role, rate: number, callbacks: Callbac
   return dispose
 }
 
-function localUrl(endpoint: string) {
-  const url = new URL(endpoint)
-  if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) {
-    throw new Error('请使用无账号信息的 HTTP 或 HTTPS 地址')
-  }
-  return url
-}
-
-function localFetchOptions(url: URL, method: 'POST' | 'GET') {
-  const options: RequestInit & { targetAddressSpace?: 'loopback' | 'local' } = {
-    method, credentials: 'omit', redirect: 'error',
-  }
-  if (/^(localhost|127\.|\[::1\])/.test(url.hostname)) options.targetAddressSpace = 'loopback'
-  else if (/^(192\.168\.|10\.|172\.(1[6-9]|2\d|3[01])\.|169\.254\.)|\.local$/.test(url.hostname)) {
-    options.targetAddressSpace = 'local'
-  }
-  return options
-}
-
 export function localRequest(settings: Settings, text: string) {
   const url = localUrl(settings.endpoint)
   const field = settings.textField.trim()
@@ -193,69 +172,26 @@ export function localRequest(settings: Settings, text: string) {
   return { url, options }
 }
 
-function gradioUrl(endpoint: string) {
-  const url = localUrl(endpoint)
-  url.pathname = url.pathname.replace(/\/$/, '')
-  if (!/\/gradio_api\/call\/[a-z0-9_-]+$/i.test(url.pathname)) {
-    throw new Error('请输入 Gradio 合成接口地址，例如 /gradio_api/call/generate_audio')
-  }
-  return url
-}
-
 export function validateLocalSettings(settings: Settings) {
   if (settings.localProtocol === 'gradio') gradioUrl(settings.endpoint)
   else localRequest(settings, '测试')
 }
 
-function gradioAudioPath(events: string): string {
-  for (const event of events.split(/\r?\n\r?\n/)) {
-    const lines = event.split(/\r?\n/)
-    if (lines.includes('event: error')) throw new Error('Gradio synthesis failed')
-    if (!lines.includes('event: complete')) continue
-    const data = lines.filter((line) => line.startsWith('data:')).map((line) => line.slice(5).trimStart()).join('\n')
-    const result = JSON.parse(data)
-    const path: unknown = result?.[0]?.path
-    if (typeof path === 'string' && path.length) return path
-    break
-  }
-  throw new Error('Gradio did not return an audio file')
-}
-
-async function gradioAudio(settings: Settings, text: string, role: Role, signal: AbortSignal) {
-  const endpoint = gradioUrl(settings.endpoint)
-  const submit = await fetch(endpoint, {
-    ...localFetchOptions(endpoint, 'POST'),
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ data: [text, '预训练音色', role === 'interviewer' ? '中文男' : '中文女', '', null, null, '', 0, false, 1] }),
-    signal,
-  })
-  if (!submit.ok) throw new Error('Gradio rejected the synthesis request')
-  const { event_id: id } = await submit.json()
-  if (typeof id !== 'string' || !/^[a-z0-9_-]+$/i.test(id)) throw new Error('Invalid Gradio event ID')
-  const eventUrl = new URL(endpoint)
-  eventUrl.pathname += '/' + id
-  const events = await fetch(eventUrl, { ...localFetchOptions(eventUrl, 'GET'), signal })
-  if (!events.ok) throw new Error('Gradio event request failed')
-  const path = gradioAudioPath(await events.text())
-  const audioUrl = new URL(endpoint)
-  // Request the file under the same mount as the working API. Gradio may
-  // advertise a reverse-proxy URL that cannot be used from the direct network.
-  audioUrl.pathname = endpoint.pathname.replace(/\/call\/[^/]+$/, '/file=') + encodeURIComponent(path)
-  return fetch(audioUrl, { ...localFetchOptions(audioUrl, 'GET'), signal })
-}
-
 export function requestLocalAudio(settings: Settings, text: string, role: Role, signal: AbortSignal) {
-  if (settings.localProtocol === 'gradio') return gradioAudio(settings, text, role, signal)
+  if (settings.localProtocol === 'gradio') return gradioAudio(settings.endpoint, text, role, signal)
   const { url, options } = localRequest(settings, text)
   return fetch(url, { ...options, signal })
 }
 
-function localSpeech(text: string, role: Role, settings: Settings, rate: number, callbacks: Callbacks): () => void {
+function audioSpeech(
+  text: string, rate: number, source: 'local' | 'recorded', timeout: number,
+  load: (signal: AbortSignal) => Promise<Response>, callbacks: Callbacks,
+): () => void {
   const controller = new AbortController()
   const audio = new Audio()
   let objectUrl: string | undefined
   let disposed = false
-  let timer = window.setTimeout(fail, settings.localProtocol === 'gradio' ? 25_000 : 4500)
+  let timer = window.setTimeout(fail, timeout)
   function dispose() {
     if (disposed) return
     disposed = true
@@ -270,11 +206,11 @@ function localSpeech(text: string, role: Role, settings: Settings, rate: number,
   function fail() {
     if (disposed) return
     dispose()
-    callbacks.failure('local')
+    callbacks.failure(source)
   }
   async function play() {
     try {
-      const response = await requestLocalAudio(settings, text, role, controller.signal)
+      const response = await load(controller.signal)
       if (!response.ok) throw new Error('TTS endpoint returned an error')
       const blob = await response.blob()
       if (disposed) return
@@ -293,7 +229,7 @@ function localSpeech(text: string, role: Role, settings: Settings, rate: number,
           dispose()
           callbacks.end()
         }, Math.max(watchdogMs(text, rate), duration + 3000))
-        callbacks.start('local')
+        callbacks.start(source)
       }
       audio.onended = () => {
         if (disposed) return
@@ -311,7 +247,8 @@ function localSpeech(text: string, role: Role, settings: Settings, rate: number,
 }
 
 export function playLine(
-  text: string, role: Role, settings: Settings, callbacks: Callbacks, useLocal = true,
+  text: string, role: Role, settings: Settings, callbacks: Callbacks,
+  { useLocal = true, recording }: { useLocal?: boolean; recording?: string } = {},
 ): () => void {
   const rate = Math.min(2, Math.max(0.5, styles[role].rate * settings.speed))
   let canceled = false
@@ -332,16 +269,31 @@ export function playLine(
       },
     })
   }
+  const useLive = () => {
+    if (canceled) return
+    if (settings.source !== 'local' || !useLocal) {
+      useBrowser()
+      return
+    }
+    cleanup = audioSpeech(text, rate, 'local', settings.localProtocol === 'gradio' ? 25_000 : 4500,
+      (signal) => requestLocalAudio(settings, text, role, signal), {
+        ...callbacks,
+        failure: (source) => {
+          callbacks.failure(source)
+          useBrowser()
+        },
+      })
+  }
   if (settings.source === 'silent') silent()
-  else if (settings.source === 'local' && useLocal) {
-    cleanup = localSpeech(text, role, settings, rate, {
+  else if (recording && (settings.source === 'recorded' || settings.source === 'local')) {
+    cleanup = audioSpeech(text, rate, 'recorded', 4500, (signal) => fetch(recording, { signal }), {
       ...callbacks,
       failure: (source) => {
         callbacks.failure(source)
-        useBrowser()
+        useLive()
       },
     })
-  } else useBrowser()
+  } else useLive()
   return () => {
     canceled = true
     cleanup()

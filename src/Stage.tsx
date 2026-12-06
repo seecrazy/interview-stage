@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useReducer, useRef, useState, type CSSProperties } from 'react'
 import interviewerImage from './assets/interviewer.jpg'
 import candidateImage from './assets/candidate.jpg'
-import { questionLabels, type Interview, type Ownership, type Role } from './data'
+import { questionLabels, recordingUrl, type Interview, type Ownership, type Role } from './data'
 import { sourceLabels } from './AudioSettings'
 import { createSession, currentTurn, reduceSession, type Line, type Phase } from './session'
 import { playLine, unlockSpeech, type Settings, type Source } from './speech'
@@ -164,9 +164,16 @@ export function Stage({
       end: advance,
       failure: (source) => {
         if (source === 'local') localFailed.current = true
-        setAudioNotice(source === 'local' ? '本地 TTS 不可用，已尝试浏览器语音' : '浏览器中文语音不可用，已使用字幕')
+        setAudioNotice({
+          local: '本地 TTS 不可用，已尝试浏览器语音',
+          browser: '浏览器中文语音不可用，已使用字幕',
+          recorded: '预合成音频不可用，正在尝试其他音源',
+        }[source])
       },
-    }, !localFailed.current)
+    }, {
+      useLocal: !localFailed.current,
+      recording: line.byUser ? undefined : recordingUrl(line.role, line.text),
+    })
   }, [advance, audioSettingsOpen, isSpokenPhase, line, revision, settings])
 
   function switchOwnership(value: Ownership) {

@@ -6,6 +6,8 @@
   "engines": { "node": ">=20" },
   "scripts": {
     "generate": "node scripts/generate.mjs",
+    "prerecord:audio": "npm run generate",
+    "record:audio": "node scripts/record-audio.mjs",
     "predev": "npm run generate",
     "dev": "vite",
     "prebuild": "npm run generate",

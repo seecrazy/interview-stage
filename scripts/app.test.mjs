@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { mock, test } from 'node:test'
 import ts from 'typescript'
+import { candidateReply, recordingSample } from '../src/data/dialogue.mjs'
 
 const project = new URL('../', import.meta.url)
 async function json(name) {
@@ -14,18 +15,19 @@ async function importTypeScript(name, dependencies = {}) {
     compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext },
   })
   for (const [path, url] of Object.entries(dependencies)) {
-    outputText = outputText.replace(`'${path}'`, JSON.stringify(url))
+    outputText = outputText.replaceAll(`'${path}'`, JSON.stringify(url))
   }
   const url = `data:text/javascript;base64,${Buffer.from(outputText).toString('base64')}`
   return { exports: await import(url), url }
 }
 
 const [interview] = await json('bytedance')
-const { exports: { createSession, currentTurn, reduceSession } } = await importTypeScript('session')
+const { exports: { createSession, currentTurn, reduceSession } } = await importTypeScript('session', { './data/dialogue.mjs': new URL('src/data/dialogue.mjs', project).href })
 const storageModule = await importTypeScript('storage')
 const { recordCompletions, toggleMastered, progressFor } = storageModule.exports
 const { exports: { defaultSettings, localEndpoints, localRequest, playLine, readSettings, requestLocalAudio } } = await importTypeScript('speech', {
   './storage': storageModule.url,
+  './local-tts.mjs': new URL('src/local-tts.mjs', project).href,
 })
 
 function dispatch(session, type, now = 0) {
@@ -57,6 +59,36 @@ test('catalog generates 104 distinct scripts with complete question IDs and foll
       signatures.add(questions.map((q) => q.id).join('|'))
     }
     assert.equal(signatures.size, chunk.length)
+  }
+})
+
+test('the recording plan covers the exact dialogue used at runtime and indexes only available clips', async () => {
+  const plan = await json('recording-plan')
+  const index = await json('recording-index')
+  const lookup = new Map(plan.map(({ id, role, text }) => [JSON.stringify([role, text]), id]))
+  assert.equal(lookup.size, plan.length)
+  assert.equal(new Set(lookup.values()).size, plan.length)
+  const expected = new Set([JSON.stringify(['interviewer', recordingSample])])
+  const groups = new Set((await json('catalog')).map((entry) => entry.group))
+  for (const group of groups) {
+    for (const scene of await json(group)) {
+      for (const round of scene.rounds) {
+        for (const question of round.questions) {
+          for (const turn of [question, ...question.followUps]) {
+            expected.add(JSON.stringify(['interviewer', turn.question]))
+            expected.add(JSON.stringify(['candidate', candidateReply(turn)]))
+          }
+        }
+      }
+    }
+  }
+  assert.deepEqual(new Set(lookup.keys()), expected)
+  for (const [role, audio] of Object.entries(index)) {
+    for (const [text, id] of Object.entries(audio)) {
+      assert.equal(id, lookup.get(JSON.stringify([role, text])))
+      const file = await readFile(new URL(`public/audio/${id}.mp3`, project))
+      assert(file.length > 0)
+    }
   }
 })
 
@@ -206,14 +238,14 @@ test('native speech survives missing onend and cancellation cannot advance a sta
   Object.assign(globalThis, { window: globalThis, speechSynthesis: synth, SpeechSynthesisUtterance: Utterance })
   const callbacks = { start: mock.fn(), end: mock.fn(), failure: mock.fn() }
   const text = '一'.repeat(100)
-  playLine(text, 'interviewer', defaultSettings, callbacks)
+  playLine(text, 'interviewer', { ...defaultSettings, source: 'browser' }, callbacks)
   t.mock.timers.tick(12_100)
   assert.equal(synth.pause.mock.callCount(), 1)
   assert.equal(synth.resume.mock.callCount(), 1)
   t.mock.timers.tick(12_100)
   assert.equal(callbacks.end.mock.callCount(), 1)
   assert.equal(synth.cancel.mock.callCount(), 1)
-  const cancel = playLine(text, 'interviewer', defaultSettings, callbacks)
+  const cancel = playLine(text, 'interviewer', { ...defaultSettings, source: 'browser' }, callbacks)
   const staleEnd = synth.speak.mock.calls.at(-1).arguments[0].onend
   cancel()
   staleEnd()

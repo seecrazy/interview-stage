@@ -17,7 +17,7 @@ npm run build
 npm run preview
 ```
 
-安装后，应用使用浏览器设备语音或静音字幕即可运行。面试页面使用 `#/interview/<id>` 路由，刷新和直达链接都走同一个静态入口。
+安装后，应用可使用随站点发布的预合成语音、浏览器设备语音或静音字幕。面试页面使用 `#/interview/<id>` 路由，刷新和直达链接都走同一个静态入口。
 
 ## 使用方式
 
@@ -26,13 +26,24 @@ npm run preview
 3. 完成主问和该题全部追问后，打开复盘查看参考答案并标记掌握。参与、旁观和掌握记录存在当前浏览器。重新入场时可继续该模式的进度。
 4. 顶部可调 0.75–2 倍速、静音或打开语音设置。参与时默认以文字展示你的回答，可以在设置中开启朗读。
 
-## 局域网 TTS
+## 预合成语音
 
-在「语音设置」中选择「本地 TTS」即可试听。预填接口为 `http://192.168.1.68:50001/gradio_api/call/generate_audio`，使用 Gradio 队列生成 WAV，面试官用预训练音色「中文男」，候选人用「中文女」。
+默认音源优先播放随站点部署的 MP3，缺失时使用设备中文语音或静音字幕。预合成只覆盖剧本中的面试官提问和系统回答，用户现场输入的内容可按设置用设备语音朗读。
 
-其他 TTS 服务可选择「直接返回音频」，配置完整 URL、GET/POST、文本字段和可选 JSON 参数。服务需返回浏览器可播放的 WAV、MP3 等音频。局域网音源失败时会依次降级到设备上的中文语音和静音字幕。
+在同一局域网安装 FFmpeg 后运行：
 
-浏览器必须能访问该地址。跨域服务需对开发或生产站点开放对应 CORS 来源，JSON POST 还需处理 OPTIONS 预检。HTTPS 网站访问局域网可能需要浏览器授予权限，部分浏览器可能要求 TTS 使用可信 HTTPS。 [Chrome 局域网访问说明](https://developer.chrome.com/docs/modern-web-guidance/guides/security/local-network-access)
+```bash
+npm run record:audio
+npm run record:audio -- --check
+```
+
+批处理默认调用 `http://192.168.1.68:50001/gradio_api/call/generate_audio`。面试官使用预训练「中文男」，候选人使用「中文女」。输出保存到 `public/audio/`，已生成的片段会自动跳过。首次全量生成后，将 MP3 作为静态资源随仓库一起提交。正常开发、构建和部署无需连接 TTS 服务。可用 `INTERVIEW_TTS_ENDPOINT` 指定同契约的接口，或用 `INTERVIEW_TTS_JOBS` 设置并发数。
+
+### 局域网实时 TTS
+
+可在语音设置中选「本地 TTS」测试实时连接。剧本播放优先使用已有 MP3，缺失时请求局域网；用户现场输入开启朗读后也可使用该音源。自定义服务可选择「直接返回音频」，配置完整 URL、GET/POST、文本字段和可选 JSON 参数。
+
+实时模式要求后端开放站点来源的 CORS，HTTPS 正式站在浏览器要求时还需授予局域网权限。静态 MP3 直接由站点传输。 [Chrome 局域网访问说明](https://developer.chrome.com/docs/modern-web-guidance/guides/security/local-network-access)
 
 ## GitHub Pages
 

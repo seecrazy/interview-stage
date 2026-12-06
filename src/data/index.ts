@@ -1,4 +1,5 @@
 import metadata from './generated/catalog.json'
+import recordingIndex from './generated/recording-index.json'
 
 export type Group = 'bytedance' | 'alibaba' | 'tencent' | 'other' | 'ai'
 export type QuestionType = 'project-deep-dive' | 'technical' | 'coding' | 'system-design'
@@ -46,6 +47,13 @@ export type InterviewCard = {
 }
 
 export type Interview = InterviewCard & { rounds: Round[] }
+
+const recordings: Record<Role, Record<string, string>> = recordingIndex
+
+export function recordingUrl(role: Role, text: string) {
+  const id = recordings[role][text]
+  return id ? `${import.meta.env.BASE_URL}audio/${id}.mp3` : undefined
+}
 
 export const catalog = metadata as InterviewCard[]
 export const tracks = [

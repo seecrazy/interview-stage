@@ -1,4 +1,6 @@
-import { mkdir, writeFile } from 'node:fs/promises'
+import { mkdir, readdir, writeFile } from 'node:fs/promises'
+import { createHash } from 'node:crypto'
+import { candidateReply, recordingSample } from '../src/data/dialogue.mjs'
 import { aiCore, aiProjects, javaCore, javaProjects } from './questions.mjs'
 
 const groups = [
@@ -157,10 +159,38 @@ function makeInterview(group, index) {
 const folder = new URL('../src/data/generated/', import.meta.url)
 await mkdir(folder, { recursive: true })
 const catalog = []
+const recordings = new Map()
+const record = (role, text) => {
+  const id = createHash('sha256').update(JSON.stringify(['gradio-v1', role, text])).digest('hex').slice(0, 24)
+  recordings.set(id, { id, role, text })
+}
+record('interviewer', recordingSample)
 for (const group of groups) {
   const interviews = Array.from({ length: group.count }, (_, index) => makeInterview(group, index))
   await writeFile(new URL(group.id + '.json', folder), JSON.stringify(interviews))
-  for (const { rounds, ...metadata } of interviews) catalog.push(metadata)
+  for (const { rounds, ...metadata } of interviews) {
+    catalog.push(metadata)
+    for (const round of rounds) {
+      for (const question of round.questions) {
+        for (const turn of [question, ...question.followUps]) {
+          record('interviewer', turn.question)
+          record('candidate', candidateReply(turn))
+        }
+      }
+    }
+  }
 }
 await writeFile(new URL('catalog.json', folder), JSON.stringify(catalog))
+const audioFolder = new URL('../public/audio/', import.meta.url)
+const files = new Set(await readdir(audioFolder).catch((error) => {
+  if (error.code !== 'ENOENT') throw error
+  return []
+}))
+const plan = [...recordings.values()]
+const available = { interviewer: {}, candidate: {} }
+for (const { id, role, text } of plan) {
+  if (files.has(id + '.mp3')) available[role][text] = id
+}
+await writeFile(new URL('recording-plan.json', folder), JSON.stringify(plan))
+await writeFile(new URL('recording-index.json', folder), JSON.stringify(available))
 console.log(`Generated ${catalog.length} interviews in ${groups.length} chunks`)

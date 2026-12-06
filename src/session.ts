@@ -1,4 +1,5 @@
 import type { FollowUp, Interview, Ownership, Question, Role, Round } from './data'
+import { candidateReply } from './data/dialogue.mjs'
 
 export type Phase = 'intro' | 'asking' | 'thinking' | 'waiting' | 'auto-answer' | 'user-answer' | 'nodding' | 'finished'
 export type Item = { round: Round; question: Question; roundIndex: number }
@@ -65,8 +66,7 @@ function ask(session: Session) {
 
 function autoAnswer(session: Session) {
   const turn = currentTurn(session)
-  const text = turn.candidateAutoReply ?? turn.referenceAnswer.match(/^[^。！？\n]+[。！？]?/)?.[0] ?? turn.referenceAnswer
-  return speak(session, 'auto-answer', 'candidate', text)
+  return speak(session, 'auto-answer', 'candidate', candidateReply(turn))
 }
 
 function promptForReply(session: Session, now: number) {
