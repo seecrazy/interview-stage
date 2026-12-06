@@ -19,7 +19,7 @@ const recordingIds = new Map()
 function recordingId(role, text) {
   const key = JSON.stringify([role, text])
   if (!recordingIds.has(key)) {
-    recordingIds.set(key, createHash('sha256').update(JSON.stringify(['gradio-v1', role, text])).digest('hex').slice(0, 24))
+    recordingIds.set(key, createHash('sha256').update(JSON.stringify(['gradio-v2', role, text])).digest('hex').slice(0, 24))
   }
   return recordingIds.get(key)
 }

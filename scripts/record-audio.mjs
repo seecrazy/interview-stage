@@ -103,7 +103,7 @@ async function recordLine(address, { id, role, text }) {
   let audio
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
-      const response = await gradioAudio(address, text, role, AbortSignal.timeout(120_000))
+      const response = await gradioAudio(address, text, role, AbortSignal.timeout(180_000))
       if (!response.ok) throw new Error(`Audio download returned HTTP ${response.status}.`)
       audio = Buffer.from(await response.arrayBuffer())
       if (!audio.length) throw new Error('Empty audio response.')

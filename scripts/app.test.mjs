@@ -244,6 +244,40 @@ test('Gradio completes the synthesis event and derives a same-mount WAV URL', as
   assert([submit, events, audio].every(([, options]) => options.signal === signal && options.targetAddressSpace === 'local'))
 })
 
+test('multipart Gradio speech retains all WAV data and ignores the repeated final segment', async (t) => {
+  function wave(samples) {
+    const bytes = Buffer.alloc(44 + samples.length * 2)
+    bytes.write('RIFF')
+    bytes.writeUInt32LE(bytes.length - 8, 4)
+    bytes.write('WAVEfmt ', 8)
+    bytes.writeUInt32LE(16, 16)
+    bytes.writeUInt16LE(1, 20)
+    bytes.writeUInt16LE(1, 22)
+    bytes.writeUInt32LE(22_050, 24)
+    bytes.writeUInt32LE(44_100, 28)
+    bytes.writeUInt16LE(2, 32)
+    bytes.writeUInt16LE(16, 34)
+    bytes.write('data', 36)
+    bytes.writeUInt32LE(samples.length * 2, 40)
+    samples.forEach((sample, index) => bytes.writeInt16LE(sample, 44 + index * 2))
+    return bytes
+  }
+  const event = (kind, file) => `event: ${kind}\ndata: ${JSON.stringify([{ path: file }])}\n\n`
+  const events = event('generating', 'first.wav') + 'event: heartbeat\ndata: null\n\n'
+    + event('generating', 'last.wav') + event('complete', 'last.wav')
+  const responses = [
+    Response.json({ event_id: 'test' }),
+    new Response(events),
+    new Response(wave([100, 200])),
+    new Response(wave([-300, -400])),
+  ]
+  const fetch = t.mock.method(globalThis, 'fetch', async () => responses.shift())
+  const response = await requestLocalAudio(defaultSettings, '长段落', 'candidate', new AbortController().signal)
+  assert.equal(response.headers.get('content-type'), 'audio/wav')
+  assert.deepEqual(Buffer.from(await response.arrayBuffer()), wave([100, 200, -300, -400]))
+  assert.equal(fetch.mock.callCount(), 4)
+})
+
 test('legacy local settings migrate the former preset and preserve custom direct-audio settings', (t) => {
   const descriptor = Object.getOwnPropertyDescriptor(globalThis, 'localStorage')
   let saved = { source: 'local', endpoint: localEndpoints.audio, speed: 1.25 }
