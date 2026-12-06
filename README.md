@@ -30,18 +30,18 @@ npm run preview
 
 104 场剧本的全部发言都有随站点部署的预合成 MP3，共 580 段剧本音频和 1 段试听。剧本播放由站点传输静态音频，支持在无法访问局域网 TTS 的环境中使用。音频缺失或播放失败时使用设备中文语音或静音字幕。预合成只覆盖剧本中的面试官提问和系统回答，用户现场输入的内容可按设置用设备语音朗读。
 
-在同一局域网安装 FFmpeg 后运行：
+如需重新合成，请安装 FFmpeg 和 FFprobe，并通过 `INTERVIEW_TTS_ENDPOINT` 指定自己可访问的 Gradio 合成接口。以下以运行在本机的服务为例。
 
 ```bash
-npm run record:audio
+INTERVIEW_TTS_ENDPOINT=http://localhost:7860/gradio_api/call/generate_audio npm run record:audio
 npm run record:audio -- --check
 ```
 
-批处理默认调用 `http://192.168.1.68:50001/gradio_api/call/generate_audio`。面试官使用预训练「中文男」，候选人使用「中文女」。输出保存到 `public/audio/`，已生成的片段会自动跳过。批处理完成后用 FFprobe 测量全部音轨，页面以实测音轨和字幕节奏估算观看时长。首次全量生成后，将 MP3 作为静态资源随仓库一起提交。正常开发、构建和部署无需连接 TTS 服务。可用 `INTERVIEW_TTS_ENDPOINT` 指定同契约的接口，或用 `INTERVIEW_TTS_JOBS` 设置并发数。
+面试官使用预训练「中文男」，候选人使用「中文女」。输出保存到 `public/audio/`，已生成的片段会自动跳过。批处理完成后用 FFprobe 测量全部音轨，页面以实测音轨和字幕节奏估算观看时长。首次全量生成后，将 MP3 作为静态资源随仓库一起提交。正常开发、构建和部署无需连接 TTS 服务。可用 `INTERVIEW_TTS_JOBS` 设置并发数。
 
 ### 局域网实时 TTS
 
-可在语音设置中选「本地 TTS」测试实时连接。剧本播放优先使用已有 MP3，缺失时请求局域网；用户现场输入开启朗读后也可使用该音源。自定义服务可选择「直接返回音频」，配置完整 URL、GET/POST、文本字段和可选 JSON 参数。
+可在语音设置中选「本地 TTS」，填写自己可访问的服务地址，再用「试听」测试连接。剧本播放优先使用已有 MP3，缺失时请求局域网；用户现场输入开启朗读后也可使用该音源。自定义服务可选择「直接返回音频」，配置完整 URL、GET/POST、文本字段和可选 JSON 参数。
 
 实时模式要求后端开放站点来源的 CORS，HTTPS 正式站在浏览器要求时还需授予局域网权限。静态 MP3 直接由站点传输。 [Chrome 局域网访问说明](https://developer.chrome.com/docs/modern-web-guidance/guides/security/local-network-access)
 
