@@ -1,0 +1,184 @@
+import assert from 'node:assert/strict'
+import { readFile } from 'node:fs/promises'
+import { mock, test } from 'node:test'
+import ts from 'typescript'
+
+const project = new URL('../', import.meta.url)
+async function json(name) {
+  return JSON.parse(await readFile(new URL(`src/data/generated/${name}.json`, project), 'utf8'))
+}
+
+async function importTypeScript(name, dependencies = {}) {
+  const source = await readFile(new URL(`src/${name}.ts`, project), 'utf8')
+  let { outputText } = ts.transpileModule(source, {
+    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext },
+  })
+  for (const [path, url] of Object.entries(dependencies)) {
+    outputText = outputText.replace(`'${path}'`, JSON.stringify(url))
+  }
+  const url = `data:text/javascript;base64,${Buffer.from(outputText).toString('base64')}`
+  return { exports: await import(url), url }
+}
+
+const [interview] = await json('bytedance')
+const { exports: { createSession, currentTurn, reduceSession } } = await importTypeScript('session')
+const storageModule = await importTypeScript('storage')
+const { recordCompletions, toggleMastered, progressFor } = storageModule.exports
+const { exports: { defaultSettings, localRequest, playLine } } = await importTypeScript('speech', {
+  './storage': storageModule.url,
+})
+
+function dispatch(session, type, now = 0) {
+  return reduceSession(session, { type, revision: session.revision, now })
+}
+
+test('catalog generates 104 distinct scripts with complete question IDs and follow-ups', async () => {
+  const catalog = await json('catalog')
+  assert.equal(catalog.length, 104)
+  assert.equal(new Set(catalog.map((entry) => entry.id)).size, 104)
+  const groups = [...new Set(catalog.map((entry) => entry.group))]
+  assert.equal(groups.length, 5)
+  for (const group of groups) {
+    const chunk = await json(group)
+    const signatures = new Set()
+    for (const item of chunk) {
+      const questions = item.rounds.flatMap((round) => round.questions)
+      assert.equal(item.questionCount, questions.length)
+      assert.equal(item.roundCount, item.rounds.length)
+      assert.equal(new Set(questions.map((q) => q.id)).size, questions.length)
+      assert.equal(questions[0].type, 'project-deep-dive')
+      assert.equal(questions[1].type, 'project-deep-dive')
+      for (const [i, question] of questions.entries()) {
+        assert.equal(question.seq, i + 1)
+        assert(question.referenceAnswer && question.followUps.every((turn) => turn.question && turn.referenceAnswer))
+        if (question.type === 'project-deep-dive') assert(question.followUps.length >= 2)
+        if (question.type === 'coding') assert(question.followUps.at(-1).question.includes('数据量放大 10 倍'))
+      }
+      signatures.add(questions.map((q) => q.id).join('|'))
+    }
+    assert.equal(signatures.size, chunk.length)
+  }
+})
+
+test('switching ownership preserves the answer window and rejects old audio callbacks', () => {
+  let state = dispatch(createSession(interview, 'user', 0), 'continue')
+  const prompt = state.line
+  state = dispatch(state, 'advance', 1000)
+  const deadline = state.deadline
+  state = reduceSession(state, { type: 'ownership', ownership: 'auto', now: 2000 })
+  assert.equal(state.phase, 'auto-answer')
+  const canceled = state.revision
+  state = reduceSession(state, { type: 'ownership', ownership: 'user', now: 9000 })
+  assert.equal(state.phase, 'thinking')
+  assert.equal(state.deadline, deadline + 7000)
+  assert.equal(state.line, prompt)
+  assert.equal(state.lines.length, 1)
+  assert.equal(reduceSession(state, { type: 'advance', revision: canceled, now: 9100 }), state)
+})
+
+test('viewing the system answer delegates only the current response', () => {
+  let state = dispatch(createSession(interview, 'user', 0), 'continue')
+  state = dispatch(state, 'advance', 1000)
+  state = dispatch(state, 'delegate', 8000)
+  assert.equal(state.phase, 'auto-answer')
+  assert.equal(state.ownership, 'user')
+  const reclaimed = reduceSession(state, { type: 'ownership', ownership: 'user', now: 9000 })
+  assert.equal(reclaimed.phase, 'thinking')
+  assert.equal(reclaimed.deadline, 9000 + state.timeLeft)
+  state = dispatch(dispatch(state, 'advance'), 'advance')
+  assert.equal(dispatch(state, 'advance').phase, 'thinking')
+})
+
+test('deadline transitions to a fixed grace period and keeps the next turn in participation mode', () => {
+  let state = dispatch(createSession(interview, 'user', 0), 'continue')
+  state = dispatch(state, 'advance', 1000)
+  const deadline = state.deadline
+  state = dispatch(state, 'timeout', deadline + 3000)
+  assert.equal(state.phase, 'waiting')
+  assert.equal(state.deadline, deadline + 30_000)
+  state = dispatch(state, 'timeout', deadline + 30_000)
+  assert.equal(state.phase, 'auto-answer')
+  assert.equal(state.ownership, 'user')
+  state = dispatch(state, 'advance')
+  state = dispatch(state, 'advance')
+  assert.equal(state.phase, 'asking')
+  assert.equal(state.step, 1)
+  assert.equal(state.line.text, currentTurn(state).question)
+  assert.equal(dispatch(state, 'advance').phase, 'thinking')
+})
+
+test('a mixed question earns credit independently without becoming fully observed', () => {
+  let state = dispatch(createSession(interview, 'user', 0), 'continue')
+  state = dispatch(state, 'advance')
+  assert.equal(reduceSession(state, { type: 'submit', revision: state.revision, text: '  ' }), state)
+  state = reduceSession(state, { type: 'submit', revision: state.revision, text: ' My solution  ' })
+  assert.equal(state.line.text, 'My solution')
+  state = dispatch(state, 'advance')
+  state = reduceSession(state, { type: 'ownership', ownership: 'auto', now: 0 })
+  while (state.index === 0) state = dispatch(state, 'advance')
+  const progress = recordCompletions({ interactiveProgress: {}, observerProgress: {} }, interview.id, state.completed)
+  const [question] = progressFor(progress, 'user', interview.id).done
+  assert.deepEqual(progressFor(progress, 'auto', interview.id).done, [question])
+  assert.deepEqual(progressFor(progress, 'auto', interview.id).fullyObserved, [])
+  const marked = toggleMastered(progress, 'user', interview.id, question)
+  assert.deepEqual(progressFor(marked, 'user', interview.id).mastered, [question])
+  assert.deepEqual(progressFor(marked, 'auto', interview.id).mastered, [])
+})
+
+test('observer plays through every introduction and every follow-up to completion', () => {
+  let state = createSession(interview, 'auto', 0)
+  for (let i = 0; i < 200 && state.phase !== 'finished'; i++) {
+    state = dispatch(state, state.phase === 'intro' ? 'continue' : 'advance')
+  }
+  assert.equal(state.phase, 'finished')
+  assert.equal(state.completed.length, interview.questionCount)
+  assert(state.completed.every((item) => item.credit.fullyObserved && !item.credit.user))
+})
+
+test('local TTS contract supports JSON POST and query GET', () => {
+  const post = localRequest({ ...defaultSettings, extra: '{"voice":"test","text":"overridden"}' }, '你好')
+  assert.equal(post.url.pathname, '/tts')
+  assert.equal(post.options.targetAddressSpace, 'local')
+  assert.deepEqual(JSON.parse(post.options.body), { text: '你好', voice: 'test' })
+  const get = localRequest({ ...defaultSettings, method: 'GET', endpoint: 'http://127.0.0.1:50001/speak?voice=A', textField: 'input' }, '你好')
+  assert.equal(get.options.targetAddressSpace, 'loopback')
+  assert.equal(get.url.searchParams.get('voice'), 'A')
+  assert.equal(get.url.searchParams.get('input'), '你好')
+  assert.throws(() => localRequest({ ...defaultSettings, extra: '[]' }, '你好'))
+})
+
+test('native speech survives missing onend and cancellation cannot advance a stale turn', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] })
+  const descriptors = new Map(['window', 'speechSynthesis', 'SpeechSynthesisUtterance'].map((key) => [key, Object.getOwnPropertyDescriptor(globalThis, key)]))
+  t.after(() => {
+    for (const [key, descriptor] of descriptors) {
+      if (descriptor) Object.defineProperty(globalThis, key, descriptor)
+      else Reflect.deleteProperty(globalThis, key)
+    }
+  })
+  const synth = Object.assign(new EventTarget(), {
+    speaking: true, paused: false,
+    getVoices: () => [{ localService: true, lang: 'zh-CN', voiceURI: 'zh' }],
+    speak: mock.fn((utterance) => utterance.onstart()),
+    pause: mock.fn(),
+    resume: mock.fn(),
+    cancel: mock.fn(),
+  })
+  const Utterance = class {}
+  Object.assign(globalThis, { window: globalThis, speechSynthesis: synth, SpeechSynthesisUtterance: Utterance })
+  const callbacks = { start: mock.fn(), end: mock.fn(), failure: mock.fn() }
+  const text = '一'.repeat(100)
+  playLine(text, 'interviewer', defaultSettings, callbacks)
+  t.mock.timers.tick(12_100)
+  assert.equal(synth.pause.mock.callCount(), 1)
+  assert.equal(synth.resume.mock.callCount(), 1)
+  t.mock.timers.tick(12_100)
+  assert.equal(callbacks.end.mock.callCount(), 1)
+  assert.equal(synth.cancel.mock.callCount(), 1)
+  const cancel = playLine(text, 'interviewer', defaultSettings, callbacks)
+  const staleEnd = synth.speak.mock.calls.at(-1).arguments[0].onend
+  cancel()
+  staleEnd()
+  t.mock.timers.tick(25_000)
+  assert.equal(callbacks.end.mock.callCount(), 1)
+})
