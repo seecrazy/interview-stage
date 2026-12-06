@@ -34,16 +34,23 @@ export function spokenLineMs(text, rate) {
   return Math.max(650, Math.round(units / (6.5 * rate) * 1000))
 }
 
-/** @param {{ questions: Array<{question: string, referenceAnswer: string, candidateAutoReply?: string, followUps: Array<{question: string, referenceAnswer: string, candidateAutoReply?: string}>}> }[]} rounds */
-export function viewingTimeSeconds(rounds) {
+/**
+ * @param {{ questions: Array<{question: string, referenceAnswer: string, candidateAutoReply?: string, followUps: Array<{question: string, referenceAnswer: string, candidateAutoReply?: string}>}> }[]} rounds
+ * @param {(role: 'interviewer' | 'candidate', text: string) => number | undefined} [recordingDuration]
+ */
+export function viewingTimeSeconds(rounds, recordingDuration) {
+  const lineMs = (/** @type {'interviewer' | 'candidate'} */ role, /** @type {string} */ text) => {
+    const rate = speechRate(role, 1)
+    return Math.max(spokenLineMs(text, rate), (recordingDuration?.(role, text) ?? 0) / rate)
+  }
   let time = 0
   for (const round of rounds) {
     time += roundBriefingMs
     for (const question of round.questions) {
       const exchanges = [question, ...question.followUps]
       for (const [index, exchange] of exchanges.entries()) {
-        time += spokenLineMs(exchange.question, speechRate('interviewer', 1))
-        time += spokenLineMs(candidateReply(exchange), speechRate('candidate', 1))
+        time += lineMs('interviewer', exchange.question)
+        time += lineMs('candidate', candidateReply(exchange))
         time += nextTurnPauseMs(index < exchanges.length - 1)
       }
     }

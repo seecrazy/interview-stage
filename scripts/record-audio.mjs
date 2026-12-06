@@ -1,11 +1,14 @@
-import { spawn } from 'node:child_process'
-import { mkdir, readFile, readdir, rename, rm } from 'node:fs/promises'
+import { execFile, spawn } from 'node:child_process'
+import { mkdir, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises'
 import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
+import { promisify } from 'node:util'
 import { gradioAudio, gradioUrl, localEndpoints } from '../src/local-tts.mjs'
 
 const generated = new URL('../src/data/generated/', import.meta.url)
 const output = new URL('../public/audio/', import.meta.url)
+const durationIndex = new URL('../src/data/recording-durations.json', import.meta.url)
+const probe = promisify(execFile)
 const plan = JSON.parse(await readFile(new URL('recording-plan.json', generated), 'utf8'))
 const cached = new Set(await readdir(output).catch((error) => {
   if (error.code !== 'ENOENT') throw error
@@ -14,15 +17,50 @@ const cached = new Set(await readdir(output).catch((error) => {
 const pending = plan.filter(({ id }) => !cached.has(id + '.mp3'))
 console.log(`Recordings: ${plan.length - pending.length}/${plan.length} available (${pending.length} pending)`)
 
-if (pending.length && process.argv.includes('--check')) {
-  process.exitCode = 1
-} else if (pending.length) {
-  try {
-    await recordAll()
-  } catch (error) {
-    console.error(error.cause?.message ?? error.message)
-    process.exitCode = 1
+try {
+  if (process.argv.includes('--check')) {
+    if (pending.length) throw new Error('Some recordings are missing.')
+    const durations = JSON.parse(await readFile(durationIndex, 'utf8'))
+    if (!plan.every(({ id }) => Number.isFinite(durations[id]) && durations[id] > 0)) {
+      throw new Error('Some recordings have no measured duration. Run npm run record:audio.')
+    }
+    console.log('Measured duration coverage is complete.')
+  } else {
+    if (pending.length) await recordAll()
+    await measureRecordings()
   }
+} catch (error) {
+  console.error(error.cause?.message ?? error.message)
+  process.exitCode = 1
+}
+
+async function measureRecordings() {
+  const entries = Array(plan.length)
+  let next = 0
+  await Promise.all(Array.from({ length: 4 }, async () => {
+    while (next < plan.length) {
+      const index = next++
+      const { id } = plan[index]
+      const path = fileURLToPath(new URL(id + '.mp3', output))
+      const { stdout } = await probe('ffprobe', [
+        '-v', 'error', '-show_entries', 'format=duration:stream=codec_name', '-of', 'json', path,
+      ])
+      const audio = JSON.parse(stdout)
+      const ms = Math.round(Number(audio.format.duration) * 1000)
+      if (!audio.streams.some((track) => track.codec_name === 'mp3') || !Number.isFinite(ms) || ms <= 0) {
+        throw new Error(`Invalid MP3 recording: ${id}`)
+      }
+      entries[index] = [id, ms]
+    }
+  }))
+  const temporary = new URL(`recording-durations.${process.pid}.json`, generated)
+  try {
+    await writeFile(temporary, JSON.stringify(Object.fromEntries(entries), null, 2) + '\n')
+    await rename(temporary, durationIndex)
+  } finally {
+    await rm(temporary, { force: true })
+  }
+  console.log(`Measured ${entries.length} MP3 durations.`)
 }
 
 async function recordAll() {

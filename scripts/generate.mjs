@@ -1,8 +1,33 @@
-import { mkdir, readdir, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, readdir, writeFile } from 'node:fs/promises'
 import { createHash } from 'node:crypto'
 import { candidateReply, recordingSample, viewingTimeSeconds } from '../src/data/dialogue.mjs'
 import { aiCases, closingCase, companyCases, experimentCase, javaCases, ownershipCase, sharedCases } from './case-work.mjs'
 import { aiCore, aiProjects, javaCore, javaProjects } from './questions.mjs'
+
+const audioFolder = new URL('../public/audio/', import.meta.url)
+const sourceDurations = new URL('../src/data/recording-durations.json', import.meta.url)
+const files = new Set(await readdir(audioFolder).catch((error) => {
+  if (error.code !== 'ENOENT') throw error
+  return []
+}))
+const durations = JSON.parse(await readFile(sourceDurations, 'utf8').catch((error) => {
+  if (error.code !== 'ENOENT') throw error
+  return '{}'
+}))
+const recordingIds = new Map()
+
+function recordingId(role, text) {
+  const key = JSON.stringify([role, text])
+  if (!recordingIds.has(key)) {
+    recordingIds.set(key, createHash('sha256').update(JSON.stringify(['gradio-v1', role, text])).digest('hex').slice(0, 24))
+  }
+  return recordingIds.get(key)
+}
+
+function recordingDuration(role, text) {
+  const id = recordingId(role, text)
+  return files.has(id + '.mp3') ? durations[id] : undefined
+}
 
 const groups = [
   { id: 'bytedance', name: '字节跳动', short: '字', count: 20, style: '事故追溯', colors: 'cyan' },
@@ -202,9 +227,9 @@ function makeInterview(group, index) {
       intro: `本轮模拟${isAI ? ' AI 应用后端' : company}${label}。${roundFocus[roundType]}评估重点是${group.style}。`,
       questions: sources.map((q) => makeQuestion(q, group, ++seq, thinkingTime)),
     }
-    return { ...round, estimatedSeconds: viewingTimeSeconds([round]) }
+    return { ...round, estimatedSeconds: viewingTimeSeconds([round], recordingDuration) }
   })
-  const estimatedSeconds = viewingTimeSeconds(rounds)
+  const estimatedSeconds = viewingTimeSeconds(rounds, recordingDuration)
   if (estimatedSeconds <= 40 * 60) throw new Error(`${id} has only ${estimatedSeconds}s of content`)
   return {
     id, company, short, role, track, difficulty, topics, rounds, group: group.id,
@@ -240,7 +265,7 @@ await mkdir(folder, { recursive: true })
 const catalog = []
 const recordings = new Map()
 const record = (role, text) => {
-  const id = createHash('sha256').update(JSON.stringify(['gradio-v1', role, text])).digest('hex').slice(0, 24)
+  const id = recordingId(role, text)
   recordings.set(id, { id, role, text })
 }
 record('interviewer', recordingSample)
@@ -260,11 +285,6 @@ for (const group of groups) {
   }
 }
 await writeFile(new URL('catalog.json', folder), JSON.stringify(catalog))
-const audioFolder = new URL('../public/audio/', import.meta.url)
-const files = new Set(await readdir(audioFolder).catch((error) => {
-  if (error.code !== 'ENOENT') throw error
-  return []
-}))
 const plan = [...recordings.values()]
 const available = { interviewer: {}, candidate: {} }
 for (const { id, role, text } of plan) {

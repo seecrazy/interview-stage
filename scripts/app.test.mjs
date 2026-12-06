@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises'
 import { mock, test } from 'node:test'
 import ts from 'typescript'
 import { unpackInterview } from '../src/data/chunk.mjs'
-import { candidateReply, recordingSample, spokenLineMs, speechRate, viewingTimeSeconds } from '../src/data/dialogue.mjs'
+import { candidateReply, nextTurnPauseMs, recordingSample, roundBriefingMs, spokenLineMs, speechRate, viewingTimeSeconds } from '../src/data/dialogue.mjs'
 
 const project = new URL('../', import.meta.url)
 async function json(name) {
@@ -71,6 +71,12 @@ test('catalog generates 104 distinct scripts with complete question IDs and foll
 
 test('every interview exceeds 40 minutes of spoken content alone at normal speed', async () => {
   const catalog = await json('catalog')
+  const recordings = await json('recording-index')
+  const durations = JSON.parse(await readFile(new URL('src/data/recording-durations.json', project), 'utf8').catch((error) => {
+    if (error.code !== 'ENOENT') throw error
+    return '{}'
+  }))
+  const durationOf = (role, text) => durations[recordings[role][text]]
   const groups = new Set(catalog.map((entry) => entry.group))
   for (const group of groups) {
     for (const interview of await interviewsIn(group)) {
@@ -84,11 +90,20 @@ test('every interview exceeds 40 minutes of spoken content alone at normal speed
           + spokenLineMs(candidateReply(turn), speechRate('candidate', 1)), 0,
       )
       assert(spokenMs > 40 * 60_000, `${interview.id}: ${spokenMs} spoken ms`)
-      assert.equal(interview.estimatedSeconds, viewingTimeSeconds(interview.rounds))
+      assert.equal(interview.estimatedSeconds, viewingTimeSeconds(interview.rounds, durationOf))
       assert.equal(catalog.find(({ id }) => id === interview.id).estimatedSeconds, interview.estimatedSeconds)
-      for (const round of interview.rounds) assert.equal(round.estimatedSeconds, viewingTimeSeconds([round]))
+      for (const round of interview.rounds) assert.equal(round.estimatedSeconds, viewingTimeSeconds([round], durationOf))
     }
   }
+})
+
+test('watch time accounts for long recordings and keeps the transcript reading minimum', () => {
+  const question = { question: '问', referenceAnswer: '答。', followUps: [] }
+  const rounds = [{ questions: [question] }]
+  const playback = (role) => role === 'interviewer' ? 15_000 : 20
+  const expected = Math.ceil((roundBriefingMs + 15_000 / speechRate('interviewer', 1)
+    + spokenLineMs(question.referenceAnswer, speechRate('candidate', 1)) + nextTurnPauseMs(false)) / 1000)
+  assert.equal(viewingTimeSeconds(rounds, playback), expected)
 })
 
 test('the recording plan covers the exact dialogue used at runtime and indexes only available clips', async () => {

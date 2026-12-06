@@ -10,7 +10,7 @@
 | `src/Stage.tsx`、`src/styles.css` | 双角色舞台、答题表单、动画、复盘和对话记录 |
 | `src/session.ts` | 纯状态机，阶段编号、发言所有权、倒计时与完成判定 |
 | `src/speech.ts`、`src/local-tts.mjs` | 音频播放器、设备语音、Gradio 传输、降级与超时 |
-| `scripts/record-audio.mjs` | 去重语音计划的合成、压缩和断点续跑 |
+| `scripts/record-audio.mjs` | 去重语音计划的合成、压缩、断点续跑和时长测量 |
 | `src/storage.ts` | 两套 localStorage 进度和掌握标记 |
 | `scripts/questions.mjs`、`scripts/case-work.mjs`、`scripts/generate.mjs` | 核心题、深挖案例、场次编排和分块生成 |
 | `src/data/dialogue.mjs`、`src/data/chunk.mjs` | 实际台词、观看时长估算、场次分块还原 |
@@ -25,6 +25,6 @@
 
 `192.168.1.68:50001` 已验证是 Gradio 服务。接口元数据在 `/gradio_api/info`，合成使用 `/gradio_api/call/generate_audio`，完成事件返回 Windows 文件路径。服务公布的链接带 `/gradio_a` 前缀，内网直连时应用从已配置的 API 路径派生文件下载地址，并编码路径保留反斜杠。更换 Gradio 服务时确认合成参数顺序和音色。自定义直出服务可配置 GET/POST、字段与附加参数。
 
-批量合成依赖 Node.js、带 `libmp3lame` 的 FFmpeg 以及可访问的局域网 Gradio 服务。运行 `npm run record:audio`，然后用 `npm run record:audio -- --check` 核对覆盖率。应用构建从文件实际存在情况建立索引。更换默认预训练音色或合成参数时同步调整 `scripts/generate.mjs` 的版本标识，避免复用旧音频。
+批量合成依赖 Node.js、带 `libmp3lame` 的 FFmpeg、FFprobe 以及可访问的局域网 Gradio 服务。运行 `npm run record:audio`，然后用 `npm run record:audio -- --check` 核对覆盖率。应用构建从文件实际存在情况建立索引，并读取 `src/data/recording-durations.json` 校准估时。更换默认预训练音色或合成参数时同步调整 `scripts/generate.mjs` 的版本标识，避免复用旧音频。
 
 Pages 的远端部署验证需要拥有者推送后查看 Actions 运行记录，并在部署地址打开首页、刷新面试详情深链接和检查旁观进度。参见 [README](README.md)。

@@ -37,7 +37,7 @@ npm run record:audio
 npm run record:audio -- --check
 ```
 
-批处理默认调用 `http://192.168.1.68:50001/gradio_api/call/generate_audio`。面试官使用预训练「中文男」，候选人使用「中文女」。输出保存到 `public/audio/`，已生成的片段会自动跳过。首次全量生成后，将 MP3 作为静态资源随仓库一起提交。正常开发、构建和部署无需连接 TTS 服务。可用 `INTERVIEW_TTS_ENDPOINT` 指定同契约的接口，或用 `INTERVIEW_TTS_JOBS` 设置并发数。
+批处理默认调用 `http://192.168.1.68:50001/gradio_api/call/generate_audio`。面试官使用预训练「中文男」，候选人使用「中文女」。输出保存到 `public/audio/`，已生成的片段会自动跳过。批处理完成后用 FFprobe 测量全部音轨，页面以实测音轨和字幕节奏估算观看时长。首次全量生成后，将 MP3 作为静态资源随仓库一起提交。正常开发、构建和部署无需连接 TTS 服务。可用 `INTERVIEW_TTS_ENDPOINT` 指定同契约的接口，或用 `INTERVIEW_TTS_JOBS` 设置并发数。
 
 ### 局域网实时 TTS
 
