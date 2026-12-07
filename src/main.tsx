@@ -2,10 +2,11 @@ import { StrictMode, useCallback, useEffect, useRef, useState, useSyncExternalSt
 import { createRoot } from 'react-dom/client'
 import { AudioSettings, sourceLabels } from './AudioSettings'
 import { catalog, difficultyLabels, formatWatchingTime, loadInterview, tracks, type Interview, type InterviewCard, type Ownership } from './data'
-import { ReadingView } from './ReadingView'
+import { ReadingView, topicLabels, TopicLibrary } from './ReadingView'
 import { Stage } from './Stage'
 import { TechnicalAnimation } from './TechnicalAnimation'
 import { readingDemos } from './data/reading-demos.mjs'
+import { sceneReading } from './data/scene-reading.mjs'
 import type { Completion } from './session'
 import { readSettings, unlockSpeech, writeSettings, type Settings } from './speech'
 import { progressFor, readProgress, recordCompletions, toggleMastered, writeProgress, type Progress } from './storage'
@@ -22,6 +23,7 @@ const groupOptions = [
 ]
 const pageSize = 12
 const interviewPath = /^\/(interview|read)\/([a-z0-9-]+)(?:\/([a-z0-9-]+))?\/?$/
+const topicPath = /^\/topics(?:\/([a-z0-9-]+))?\/?$/
 
 function subscribeHash(callback: () => void) {
   window.addEventListener('hashchange', callback)
@@ -78,8 +80,8 @@ function InterviewTile({ entry, progress }: { entry: InterviewCard; progress: Pr
       </div>
       <p className="card-company">{entry.company}{entry.group === 'ai' ? '' : ` · ${entry.role}`}</p>
       <h3 id={`card-${entry.id}`}>{entry.title}</h3>
-      <p className="card-distribution">{entry.roundCount} 轮 <span>·</span> {entry.questionCount} 题 <span>·</span>
-        <strong title="按 1× 旁观估算">模拟{formatWatchingTime(entry.estimatedSeconds)}</strong></p>
+      <p className="card-distribution">模拟 {entry.roundCount} 轮 <span>·</span> {entry.questionCount} 题 <span>·</span>
+        <strong title="按 1× 旁观估算">{formatWatchingTime(entry.estimatedSeconds)}</strong></p>
       <div className="card-actions">
         <a className="button primary" href={`#/read/${entry.id}`} aria-describedby={`card-${entry.id}`}>阅读文档 <span aria-hidden="true">↗</span></a>
         <a className="button outline" href={`#/interview/${entry.id}`} aria-describedby={`card-${entry.id}`}>模拟面试</a>
@@ -98,9 +100,11 @@ function Home({ progress }: { progress: Progress }) {
   const [query, setQuery] = useState('')
   const [limit, setLimit] = useState(pageSize)
   const normalized = query.trim().toLowerCase()
-  const matches = catalog.filter((item) =>
-    (track === 'all' || item.track === track) && (group === 'all' || item.group === group)
-    && (!normalized || `${item.company} ${item.role} ${item.title} ${item.topics.join(' ')}`.toLowerCase().includes(normalized)))
+  const matches = catalog.filter((item) => {
+    const labels = sceneReading(item.id)?.topicIds.map(id => topicLabels.get(id)).join(' ') ?? ''
+    return (track === 'all' || item.track === track) && (group === 'all' || item.group === group)
+      && (!normalized || `${item.company} ${item.role} ${item.title} ${labels}`.toLowerCase().includes(normalized))
+  })
   // Interleave company packs so the first view exposes both tracks.
   const ordered = [...matches].sort((a, b) => a.number - b.number)
   function chooseTrack(value: string) {
@@ -113,12 +117,15 @@ function Home({ progress }: { progress: Progress }) {
       <section className="hero wrap">
         <div className="hero-copy">
           <h1>跟着一道问题<br /><span>读懂一条链路</span><b>。</b></h1>
-          <p>付完款，订单页怎么还没更新？模型明明在输出，网页为什么迟迟不出字？从 Java 和 AI 后端的真实工程难题出发，沿着请求看原理、排故障、做设计。</p>
-          <button className="button primary hero-action" type="button" onClick={() => {
-            const title = document.getElementById('catalog-title')
-            title?.focus({ preventScroll: true })
-            title?.scrollIntoView({ behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' })
-          }}>浏览阅读文档 <span aria-hidden="true">↓</span></button>
+          <p>从现场记录入手，练习定位故障、做技术取舍和验证修复。想补原理时，可以直接查题解库。</p>
+          <div className="hero-actions">
+            <button className="button primary hero-action" type="button" onClick={() => {
+              const title = document.getElementById('catalog-title')
+              title?.focus({ preventScroll: true })
+              title?.scrollIntoView({ behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' })
+            }}>浏览场景 <span aria-hidden="true">↓</span></button>
+            <a href="#/topics" className="button outline hero-action">打开题解库</a>
+          </div>
         </div>
         <TechnicalAnimation steps={readingDemos.orders} title="动画示例 · 订单缓存一致性" preview />
       </section>
@@ -285,6 +292,7 @@ function App() {
       }}>跳到主要内容</a>
       <HashRouter>{(path) => {
         const route = interviewPath.exec(path)
+        const library = topicPath.exec(path)
         const reading = route?.[1] === 'read'
         const card = route && (reading || !route[3]) ? catalog.find((item) => item.id === route[2]) : undefined
         return <>
@@ -296,6 +304,7 @@ function App() {
             }}
             onSpeed={(speed) => persistAudio({ ...settings, speed })} />
           {path === '/' ? <Home progress={progress} />
+            : library ? <TopicLibrary topicId={library[1]} />
             : card ? <InterviewLoader key={`${route?.[1]}/${card.id}`} card={card} reading={reading}>
               {(interview) => reading
                 ? <ReadingView interview={interview} topicId={route?.[3]} />

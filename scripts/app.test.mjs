@@ -8,6 +8,7 @@ import { readingCopy } from '../src/data/reading-copy.mjs'
 import { readingDepth } from '../src/data/reading-depth.mjs'
 import { readingDemos } from '../src/data/reading-demos.mjs'
 import { followUpNotes, scaleExamples, scaleQuestion } from '../src/data/reading-followups.mjs'
+import { sceneReading } from '../src/data/scene-reading.mjs'
 import { candidateReply, nextTurnPauseMs, recordingSample, roundBriefingMs, spokenLineMs, speechRate, viewingTimeSeconds } from '../src/data/dialogue.mjs'
 
 const project = new URL('../', import.meta.url)
@@ -110,6 +111,54 @@ test('all scenes have distinct scenario titles and a continuous chapter outline'
       }
       assert.deepEqual(new Set(interview.topics), new Set(interview.rounds.flatMap(({ questions }) => questions.map(({ topic }) => topic))))
     }
+  }
+})
+
+test('every reading scene has original evidence, decisions and checks with valid topic references', async () => {
+  const catalog = await json('catalog')
+  const topics = new Set((await json('reading-topics')).map(({ id }) => id))
+  const parts = { evidence: new Set(), decision: new Set(), check: new Set() }
+  for (const { id } of catalog) {
+    const scene = sceneReading(id)
+    assert(scene, `${id} is missing a reading scenario`)
+    for (const [field, values] of Object.entries(parts)) {
+      assert(scene[field].trim(), `${id} is missing ${field}`)
+      assert(!values.has(scene[field]), `${id} has repeated ${field}`)
+      values.add(scene[field])
+    }
+    assert(scene.topicIds.length > 0 && scene.topicIds.every(topic => topics.has(topic)), id)
+    assert.equal(scene.topicIds.length, new Set(scene.topicIds).size, id)
+  }
+})
+
+test('the canonical topic library preserves distinct follow-ups without duplicating question blocks', async () => {
+  const catalog = await json('catalog')
+  const expected = new Map()
+  for (const group of new Set(catalog.map(({ group }) => group))) {
+    for (const interview of await interviewsIn(group)) {
+      for (const question of interview.rounds.flatMap(round => round.questions)) {
+        const turns = expected.get(question.id) ?? new Set()
+        for (const { question: prompt, referenceAnswer } of question.followUps) turns.add(JSON.stringify([prompt, referenceAnswer]))
+        expected.set(question.id, turns)
+      }
+    }
+  }
+  const actual = await json('reading-topics')
+  assert.equal(actual.length, expected.size)
+  const byId = new Map(actual.map(({ id, followUps }) =>
+    [id, followUps.map(({ question, referenceAnswer }) => JSON.stringify([question, referenceAnswer]))]))
+  assert.equal(byId.size, actual.length)
+  const allAnswers = [...byId.values()].flat()
+  assert.equal(new Set(allAnswers).size, allAnswers.length, 'exact follow-ups have one owner across the library')
+  for (const { id, sharedTopics } of actual) {
+    const directAnswers = byId.get(id)
+    const borrowed = sharedTopics.flatMap(owner => {
+      assert(owner !== id && byId.has(owner), id)
+      const answers = byId.get(owner).filter(answer => expected.get(id).has(answer))
+      assert(answers.length > 0, id)
+      return answers
+    })
+    assert.deepEqual(new Set([...directAnswers, ...borrowed]), expected.get(id), id)
   }
 })
 

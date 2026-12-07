@@ -1,51 +1,15 @@
-import { useEffect, type MouseEvent } from 'react'
-import { type Chapter, type Interview, type Question, type Round } from './data'
+import { useEffect, useState } from 'react'
+import { type FollowUp, type Interview, type InterviewCard } from './data'
+import topics from './data/generated/reading-topics.json'
 import { readingCases, readingFollowUps, type ReadingCase } from './data/reading-cases.mjs'
 import { readingCopy } from './data/reading-copy.mjs'
 import { readingDepth } from './data/reading-depth.mjs'
 import { readingDemos } from './data/reading-demos.mjs'
 import { followUpNotes, scaleExamples, scaleQuestion } from './data/reading-followups.mjs'
+import { sceneReading } from './data/scene-reading.mjs'
 import { TechnicalAnimation } from './TechnicalAnimation'
 
-function jumpToSection(id: string) {
-  const heading = document.getElementById(id.startsWith('chapter-') ? id : `topic-${id}`)
-  heading?.focus({ preventScroll: true })
-  heading?.scrollIntoView({ block: 'start' })
-  return Boolean(heading)
-}
-
-type ReadingRound = Pick<Round, 'roundType' | 'label'> & { chapters: (Chapter & { questions: Question[] })[] }
-
-function Contents({ rounds, interviewId, topicId }: { rounds: ReadingRound[]; interviewId: string; topicId?: string }) {
-  function navigate(event: MouseEvent<HTMLAnchorElement>, id: string) {
-    if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
-    const drawer = event.currentTarget.closest('details')
-    if (drawer) drawer.open = false
-    if (topicId === id) {
-      event.preventDefault()
-      jumpToSection(id)
-    }
-  }
-
-  return <nav aria-label="文档目录">
-    {rounds.map((round) => <div className="contents-round" key={round.roundType}>
-      <p className="contents-round-title">{round.label}</p>
-      {round.chapters.map((chapter) => <div className="contents-chapter" key={chapter.id}>
-        <a className="contents-chapter-link" href={`#/read/${interviewId}/chapter-${chapter.id}`}
-          aria-current={topicId === `chapter-${chapter.id}` ? 'location' : undefined}
-          onClick={(event) => navigate(event, `chapter-${chapter.id}`)}>{chapter.title}</a>
-        <ul>
-          {chapter.questions.map((question) => <li key={question.id}>
-            <a href={`#/read/${interviewId}/${question.id}`} aria-current={topicId === question.id ? 'location' : undefined}
-              onClick={(event) => navigate(event, question.id)}>
-              <span>{question.seq}</span>{question.topic}
-            </a>
-          </li>)}
-        </ul>
-      </div>)}
-    </div>)}
-  </nav>
-}
+export const topicLabels = new Map(topics.map(({ id, topic }) => [id, topic]))
 
 function answerParagraphs(answer: string) {
   const sentences = answer.split(/(?<=。)(?=[\p{Script=Han}A-Z0-9])/u)
@@ -62,7 +26,7 @@ function CaseWalkthrough({ id, walkthrough }: { id: string; walkthrough: Reading
   const headingId = `evidence-${id}`
   return (
     <section className="reading-case" aria-labelledby={headingId}>
-      <h5 id={headingId}>{walkthrough.title}</h5>
+      <h2 id={headingId}>{walkthrough.title}</h2>
       <ol className="case-steps">
         {walkthrough.steps.map((step, index) => <li key={step.question}>
           <details className="case-step" open={index === 0}>
@@ -83,91 +47,155 @@ function CaseWalkthrough({ id, walkthrough }: { id: string; walkthrough: Reading
   )
 }
 
-function Topic({ question, interviewId }: { question: Question; interviewId: string }) {
-  const steps = readingDemos[question.id]
-  const walkthrough = readingCases[question.id]
-  const expandedFollowUp = readingFollowUps[question.id]
-  const [title, setup, ...explanation] = readingCopy[question.id]
-  const [conclusion, application, example] = readingDepth[question.id]
-  const headingId = `topic-${question.id}`
-  return (
-    <section className="reading-topic" aria-labelledby={headingId}>
-      <p className="reading-topic-meta">第 {question.seq} 题 <span>·</span> {question.topic}</p>
-      <h4 id={headingId} tabIndex={-1}>{title}</h4>
-      <p className="reading-prompt">{setup}</p>
-      <p className="reading-conclusion">{conclusion}</p>
-      {example && <pre className="case-evidence reading-example"><code>{example}</code></pre>}
-      <div className="reading-explanation">{explanation.map((paragraph) => <p key={paragraph}>{paragraph}</p>)}</div>
-      <p className="reading-validation">{application}</p>
-      {steps && <TechnicalAnimation steps={steps} />}
-      {walkthrough && <CaseWalkthrough id={question.id} walkthrough={walkthrough} />}
-      {question.followUps.length > 0 && <details className="reading-followups">
-        <summary>追问与解析 <span>{question.followUps.length} 题</span></summary>
-        <ol>
-          {question.followUps.map((turn) => {
-            const expanded = expandedFollowUp?.question === turn.question ? expandedFollowUp : undefined
-            const [followUp, practice] = followUpNotes[turn.question]
-            const validation = turn.question === scaleQuestion ? scaleExamples[question.id] : practice
-            return <li key={turn.question}>
-              <h5>{followUp}</h5>
-              {(expanded?.answer ?? answerParagraphs(turn.referenceAnswer)).map((paragraph) => <p key={paragraph}>{paragraph}</p>)}
-              <p className="reading-validation">{validation}</p>
-              {expanded && <p><a className="reading-case-link" href={`#/read/${interviewId}/${expanded.caseId}`}>用一条错答逐步练习 →</a></p>}
-            </li>
-          })}
-        </ol>
-      </details>}
-    </section>
-  )
-}
-
-export function ReadingView({ interview, topicId }: { interview: Interview; topicId?: string }) {
-  const demoCount = interview.rounds.reduce((count, round) =>
-    count + round.questions.filter((question) => readingDemos[question.id]).length, 0)
-  const rounds = interview.rounds.map((round): ReadingRound => ({
-    ...round,
-    chapters: round.chapters.map((chapter) => ({
-      ...chapter,
-      questions: round.questions.filter(({ id }) => chapter.questionIds.includes(id)),
-    })),
-  }))
+function TopicAnswer({ id, followUps, sharedTopics = [], interview }: {
+  id: string
+  followUps: FollowUp[]
+  sharedTopics?: string[]
+  interview?: InterviewCard
+}) {
+  const animation = readingDemos[id]
+  const walkthrough = readingCases[id]
+  const expandedFollowUp = readingFollowUps[id]
+  const [title, setup, ...explanation] = readingCopy[id]
+  const [conclusion, application, example] = readingDepth[id]
 
   useEffect(() => {
-    if (!topicId || !jumpToSection(topicId)) window.scrollTo(0, 0)
-  }, [interview, topicId])
+    window.scrollTo(0, 0)
+    document.getElementById(`topic-${id}`)?.focus({ preventScroll: true })
+  }, [id])
 
   return (
     <main className="wrap reading" id="main-content">
       <header className="reading-header">
+        <div className="reading-links">
+          <a href={interview ? `#/read/${interview.id}` : '#/topics'} className="back-link">{interview ? '← 返回本场' : '← 返回题解库'}</a>
+          {interview && <a className="back-link" href="#/topics">题解库</a>}
+        </div>
+        <p className="room-meta">{topicLabels.get(id)}</p>
+        <h1 id={`topic-${id}`} tabIndex={-1}>{title}</h1>
+      </header>
+      <article className="reading-topic reading-answer" aria-label="完整题解">
+        <p className="reading-prompt">{setup}</p>
+        <p className="reading-conclusion">{conclusion}</p>
+        {example && <pre className="case-evidence reading-example"><code>{example}</code></pre>}
+        <p className="reading-validation">{application}</p>
+        <details className="reading-followups reading-mechanism">
+          <summary>机制与适用边界</summary>
+          <div className="reading-explanation">{explanation.map((paragraph) => <p key={paragraph}>{paragraph}</p>)}</div>
+        </details>
+        {animation && <TechnicalAnimation steps={animation} />}
+        {walkthrough && <CaseWalkthrough id={id} walkthrough={walkthrough} />}
+        {followUps.length > 0 && <details className="reading-followups">
+          <summary>追问与解析 <span>{followUps.length} 题</span></summary>
+          <ol>
+            {followUps.map((turn) => {
+              const expanded = expandedFollowUp?.question === turn.question ? expandedFollowUp : undefined
+              const [followUp, practice] = followUpNotes[turn.question]
+              const validation = turn.question === scaleQuestion ? scaleExamples[id] : practice
+              return <li key={JSON.stringify([turn.question, turn.referenceAnswer])}>
+                <h2>{followUp}</h2>
+                {(expanded?.answer ?? answerParagraphs(turn.referenceAnswer)).map((paragraph, index) => <p key={index}>{paragraph}</p>)}
+                <p className="reading-validation">{validation}</p>
+                {expanded && <p><a className="reading-case-link" href={`#/topics/${expanded.caseId}`}>用一条错答逐步练习 →</a></p>}
+              </li>
+            })}
+          </ol>
+        </details>}
+        {sharedTopics.length > 0 && <nav className="scene-related" aria-label="共用追问">
+          <h2>共用追问</h2>
+          <ul>{sharedTopics.map(topicId => <li key={topicId}>
+            <a href={`#/topics/${topicId}`}>{topicLabels.get(topicId)} <span aria-hidden="true">↗</span></a>
+          </li>)}</ul>
+        </nav>}
+      </article>
+    </main>
+  )
+}
+
+export function TopicLibrary({ topicId }: { topicId?: string }) {
+  const [query, setQuery] = useState('')
+  if (topicId) {
+    const topic = topics.find(({ id }) => id === topicId)
+    return topic ? <TopicAnswer key={topic.id} id={topic.id} followUps={topic.followUps} sharedTopics={topic.sharedTopics} />
+      : <main className="wrap page-state" id="main-content"><h1>找不到这道题</h1><a className="button outline" href="#/topics">返回题解库</a></main>
+  }
+
+  const normalized = query.trim().toLowerCase()
+  const results = topics.filter(({ id, topic }) => `${id} ${topic} ${readingCopy[id][0]}`.toLowerCase().includes(normalized))
+  return (
+    <main className="wrap reading" id="main-content">
+      <header className="reading-header">
         <a href="#/" className="back-link">← 返回场次</a>
+        <h1>题解库</h1>
+        <label className="topic-search">
+          <span className="sr-only">搜索题解</span>
+          <input type="search" value={query} placeholder="搜索 Redis、支付、RAG、SSE…" onChange={event => setQuery(event.target.value)} />
+        </label>
+        <p className="topic-result-count" role="status">{results.length} 道题解</p>
+      </header>
+      <ul className="topic-results">
+        {results.map(({ id, topic }) => <li key={id}>
+          <a href={`#/topics/${id}`}><span>{topic}</span><strong>{readingCopy[id][0]}</strong></a>
+        </li>)}
+      </ul>
+    </main>
+  )
+}
+
+export function ReadingView({ interview, topicId }: { interview: Interview; topicId?: string }) {
+  const scenario = sceneReading(interview.id)
+  const oldChapter = topicId?.startsWith('chapter-') ? topicId : undefined
+  const legacyQuestion = topicId && !oldChapter
+    ? interview.rounds.flatMap(({ questions }) => questions).find(({ id }) => id === topicId)
+    : undefined
+
+  useEffect(() => {
+    if (legacyQuestion || !topicId) return
+    const heading = oldChapter ? document.getElementById(oldChapter) : null
+    if (heading) {
+      heading.focus({ preventScroll: true })
+      heading.scrollIntoView({ block: 'start' })
+    } else window.scrollTo(0, 0)
+  }, [legacyQuestion, oldChapter, topicId])
+
+  if (legacyQuestion) {
+    return <TopicAnswer key={legacyQuestion.id} id={legacyQuestion.id} followUps={legacyQuestion.followUps} interview={interview} />
+  }
+  if (!scenario) return <main className="wrap page-state" id="main-content">
+    <h1>找不到这场的阅读文档</h1>
+    <a className="button outline" href="#/topics">打开题解库</a>
+  </main>
+
+  return (
+    <main className="wrap reading" id="main-content">
+      <header className="reading-header">
+        <div className="reading-links"><a href="#/" className="back-link">← 返回场次</a><a href="#/topics" className="back-link">题解库</a></div>
         <p className="room-meta">{interview.company}{interview.group !== 'ai' && <><span> ／ </span>{interview.role}</>}</p>
         <h1>{interview.title}</h1>
-        <p className="interview-opening">{interview.opening}</p>
-        <div className="reading-header-actions">
-          <p>{interview.roundCount} 轮 <span>·</span> {interview.questionCount} 题 <span>·</span> {demoCount} 个动画演示</p>
-          <a className="button outline" href={`#/interview/${interview.id}`}>进入模拟面试 <span aria-hidden="true">↗</span></a>
-        </div>
+        <a className="button outline" href={`#/interview/${interview.id}`}>进入模拟面试 <span aria-hidden="true">↗</span></a>
       </header>
-      <div className="reading-layout">
-        <aside className="reading-sidebar">
-          <h2>文档目录</h2>
-          <Contents rounds={rounds} interviewId={interview.id} topicId={topicId} />
-        </aside>
-        <details className="reading-mobile-contents">
-          <summary>文档目录</summary>
-          <Contents rounds={rounds} interviewId={interview.id} topicId={topicId} />
-        </details>
-        <article className="reading-article" aria-label="阅读文档">
-          {rounds.map((round) => <section className="reading-round" key={round.roundType}>
-            <h2>{round.label}</h2>
-            {round.chapters.map((chapter) => <section className="reading-chapter" key={chapter.id}>
-              <h3 id={`chapter-${chapter.id}`} tabIndex={-1}>{chapter.title}</h3>
-              <p>{chapter.intro}</p>
-              {chapter.questions.map((question) => <Topic key={question.id} question={question} interviewId={interview.id} />)}
-            </section>)}
-          </section>)}
-        </article>
-      </div>
+      <article className="reading-topic reading-answer" aria-label="场景精读">
+        <h2>现场记录</h2>
+        <pre className="case-evidence">{scenario.evidence}</pre>
+        <h2>怎么处理</h2>
+        <p>{scenario.decision}</p>
+        <h2>如何验收</h2>
+        <p>{scenario.check}</p>
+        <nav className="scene-related" aria-label="相关题解">
+          <h2>相关题解</h2>
+          <ul>{scenario.topicIds.map(id => <li key={id}><a href={`#/topics/${id}`}>{topicLabels.get(id)} <span aria-hidden="true">↗</span></a></li>)}</ul>
+        </nav>
+      </article>
+      <details className="scene-question-index reading-answer" open={Boolean(oldChapter)}>
+        <summary>本场模拟题单 <span>{interview.questionCount} 题</span></summary>
+        {interview.rounds.map(round => <section className="question-index-round" key={round.roundType}>
+          <h2>{round.label}</h2>
+          {round.chapters.map(chapter => <div className="question-index-chapter" key={chapter.id}>
+            <h3 id={`chapter-${chapter.id}`} tabIndex={-1}>{chapter.title}</h3>
+            <ul>{chapter.questionIds.map(id => <li key={id}><a href={`#/read/${interview.id}/${id}`}>{topicLabels.get(id)}</a></li>)}</ul>
+          </div>)}
+        </section>)}
+      </details>
     </main>
   )
 }

@@ -232,6 +232,7 @@ function packChunk(interviews) {
 const folder = new URL('../src/data/generated/', import.meta.url)
 await mkdir(folder, { recursive: true })
 const catalog = []
+const readingTopics = new Map()
 const recordings = new Map()
 const record = (role, text) => {
   const id = recordingId(role, text)
@@ -245,6 +246,14 @@ for (const group of groups) {
     catalog.push(metadata)
     for (const round of rounds) {
       for (const question of round.questions) {
+        let topic = readingTopics.get(question.id)
+        if (!topic) {
+          topic = { id: question.id, topic: question.topic, followUps: new Map() }
+          readingTopics.set(question.id, topic)
+        }
+        for (const { question: prompt, referenceAnswer } of question.followUps) {
+          topic.followUps.set(JSON.stringify([prompt, referenceAnswer]), { question: prompt, referenceAnswer })
+        }
         for (const turn of [question, ...question.followUps]) {
           record('interviewer', turn.question)
           record('candidate', candidateReply(turn))
@@ -254,6 +263,21 @@ for (const group of groups) {
   }
 }
 await writeFile(new URL('catalog.json', folder), JSON.stringify(catalog))
+const followUpOwners = new Map()
+const topicLibrary = [...readingTopics.values()].map(({ id, topic, followUps }) => {
+  const sharedTopics = new Set()
+  const uniqueFollowUps = []
+  for (const [key, turn] of followUps) {
+    const owner = followUpOwners.get(key)
+    if (owner) sharedTopics.add(owner)
+    else {
+      followUpOwners.set(key, id)
+      uniqueFollowUps.push(turn)
+    }
+  }
+  return { id, topic, followUps: uniqueFollowUps, sharedTopics: [...sharedTopics] }
+})
+await writeFile(new URL('reading-topics.json', folder), JSON.stringify(topicLibrary))
 const plan = [...recordings.values()]
 const available = { interviewer: {}, candidate: {} }
 for (const { id, role, text } of plan) {
