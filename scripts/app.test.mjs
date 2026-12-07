@@ -9,6 +9,8 @@ import { readingDepth } from '../src/data/reading-depth.mjs'
 import { readingDemos } from '../src/data/reading-demos.mjs'
 import { followUpNotes, scaleExamples, scaleQuestion } from '../src/data/reading-followups.mjs'
 import { sceneReading } from '../src/data/scene-reading.mjs'
+import { sceneEngineering } from '../src/data/scene-engineering.mjs'
+import { sceneExperiments } from '../src/data/scene-experiments.mjs'
 import { candidateReply, nextTurnPauseMs, recordingSample, roundBriefingMs, spokenLineMs, speechRate, viewingTimeSeconds } from '../src/data/dialogue.mjs'
 
 const project = new URL('../', import.meta.url)
@@ -128,6 +130,41 @@ test('every reading scene has original evidence, decisions and checks with valid
     }
     assert(scene.topicIds.length > 0 && scene.topicIds.every(topic => topics.has(topic)), id)
     assert.equal(scene.topicIds.length, new Set(scene.topicIds).size, id)
+  }
+})
+
+test('all scene guides include a distinct implementation artifact and counterexample', async () => {
+  const catalog = await json('catalog')
+  assert.deepEqual(new Set(Object.keys(sceneEngineering)), new Set(catalog.map(({ id }) => id)))
+  const artifacts = new Set()
+  const counterexamples = new Set()
+  for (const [id, [title, artifact, why, counterexample]] of Object.entries(sceneEngineering)) {
+    assert(title.trim() && why.trim() && counterexample.trim(), id)
+    assert(artifact.trim().split('\n').length >= 2, id)
+    assert(!artifacts.has(artifact) && !counterexamples.has(counterexample), id)
+    artifacts.add(artifact)
+    counterexamples.add(counterexample)
+  }
+})
+
+test('the scene experiments expose failures for the same input their guarded versions handle', () => {
+  const expected = {
+    'bytedance-backend-001': [/最终读到 v41/, /最终读到 v42/],
+    'bytedance-backend-002': [/剩余库存 -1/, /剩余库存 0/],
+    'bytedance-backend-003': [/净额 -3000 分/, /净额 0 分/],
+    'tencent-backend-002': [/位点为 110/, /位点为 102/],
+    'ai-backend-001': [/选用 v3/, /选用 v4/],
+    'ai-backend-002': [/#16、#18/, /#16、#17、#18/],
+  }
+  assert.deepEqual(Object.keys(sceneExperiments).sort(), Object.keys(expected).sort())
+  for (const [id, run] of Object.entries(sceneExperiments)) {
+    assert(sceneEngineering[id], id)
+    const broken = run(false)
+    const repaired = run(true)
+    assert.equal(broken.passed, false, id)
+    assert.equal(repaired.passed, true, id)
+    assert.match(broken.lines.join('\n'), expected[id][0])
+    assert.match(repaired.lines.join('\n'), expected[id][1])
   }
 })
 

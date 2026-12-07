@@ -11,6 +11,12 @@
 .reading-answer { max-width: 830px; margin-top: 20px; }
 .reading-topic > h2 { font-size: 17px; margin: 12px 0 5px; }
 .reading-topic > h2:first-child { margin-top: 0; }
+.scene-technical { border-top: 1px solid var(--line); margin-top: 16px; padding-top: 12px; }
+.scene-technical h2 { font-size: 17px; margin-bottom: 5px; }
+.scene-technical h3 { font-size: 14px; margin: 10px 0 3px; }
+.scene-technical .button { margin-top: 8px; }
+.experiment-results { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 270px), 1fr)); gap: 10px; }
+.experiment-results > div { min-width: 0; }
 .scene-related { border-top: 1px solid var(--line); margin-top: 18px; padding-top: 12px; }
 .scene-related h2 { font-size: 16px; margin-bottom: 6px; }
 .scene-related ul, .question-index-chapter ul { display: flex; flex-wrap: wrap; gap: 6px 10px; list-style: none; margin: 0; padding: 0; }

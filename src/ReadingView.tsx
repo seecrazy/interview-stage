@@ -6,6 +6,8 @@ import { readingCopy } from './data/reading-copy.mjs'
 import { readingDepth } from './data/reading-depth.mjs'
 import { readingDemos } from './data/reading-demos.mjs'
 import { followUpNotes, scaleExamples, scaleQuestion } from './data/reading-followups.mjs'
+import { sceneEngineering } from './data/scene-engineering.mjs'
+import { sceneExperiments, type ExperimentResult } from './data/scene-experiments.mjs'
 import { sceneReading } from './data/scene-reading.mjs'
 import { TechnicalAnimation } from './TechnicalAnimation'
 
@@ -142,8 +144,31 @@ export function TopicLibrary({ topicId }: { topicId?: string }) {
   )
 }
 
+function SceneExperiment({ run }: { run: (guarded: boolean) => ExperimentResult }) {
+  const [results, setResults] = useState<ExperimentResult[]>()
+  return (
+    <section className="scene-technical" aria-label="对照实验">
+      <h2>用同一组输入跑两遍</h2>
+      <p>浏览器里执行的简化模型，比较两种实现的结果。</p>
+      <button className="button outline" type="button" onClick={() => setResults([run(false), run(true)])}>
+        {results ? '重新运行反例' : '运行反例'}
+      </button>
+      <div className="experiment-results" aria-live="polite">
+        {results?.map(({ lines, passed }, index) => (
+          <div key={index}>
+            <h3>{index === 0 ? '错误实现' : '修复实现'} · {passed ? '通过' : '未通过'}</h3>
+            <pre className="case-evidence">{lines.join('\n')}</pre>
+          </div>
+        ))}
+      </div>
+    </section>
+  )
+}
+
 export function ReadingView({ interview, topicId }: { interview: Interview; topicId?: string }) {
   const scenario = sceneReading(interview.id)
+  const engineering = sceneEngineering[interview.id]
+  const experiment = sceneExperiments[interview.id]
   const oldChapter = topicId?.startsWith('chapter-') ? topicId : undefined
   const legacyQuestion = topicId && !oldChapter
     ? interview.rounds.flatMap(({ questions }) => questions).find(({ id }) => id === topicId)
@@ -161,10 +186,11 @@ export function ReadingView({ interview, topicId }: { interview: Interview; topi
   if (legacyQuestion) {
     return <TopicAnswer key={legacyQuestion.id} id={legacyQuestion.id} followUps={legacyQuestion.followUps} interview={interview} />
   }
-  if (!scenario) return <main className="wrap page-state" id="main-content">
+  if (!scenario || !engineering) return <main className="wrap page-state" id="main-content">
     <h1>找不到这场的阅读文档</h1>
     <a className="button outline" href="#/topics">打开题解库</a>
   </main>
+  const [engineeringTitle, artifact, reasoning, counterexample] = engineering
 
   return (
     <main className="wrap reading" id="main-content">
@@ -179,6 +205,14 @@ export function ReadingView({ interview, topicId }: { interview: Interview; topi
         <pre className="case-evidence">{scenario.evidence}</pre>
         <h2>怎么处理</h2>
         <p>{scenario.decision}</p>
+        <section className="scene-technical" aria-labelledby="scene-engineering-title">
+          <h2 id="scene-engineering-title">{engineeringTitle}</h2>
+          <pre className="case-evidence reading-example"><code>{artifact}</code></pre>
+          <p>{reasoning}</p>
+          <h3>反例</h3>
+          <p>{counterexample}</p>
+        </section>
+        {experiment && <SceneExperiment key={interview.id} run={experiment} />}
         <h2>如何验收</h2>
         <p>{scenario.check}</p>
         <nav className="scene-related" aria-label="相关题解">
