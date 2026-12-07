@@ -1,58 +1,77 @@
 import { useEffect, type MouseEvent } from 'react'
-import { questionLabels, type Interview, type Question } from './data'
+import { type Chapter, type Interview, type Question, type Round } from './data'
+import { readingCopy } from './data/reading-copy.mjs'
 import { readingDemos } from './data/reading-demos.mjs'
 import { TechnicalAnimation } from './TechnicalAnimation'
 
-function jumpToTopic(id: string) {
-  const heading = document.getElementById(`topic-${id}`)
+function jumpToSection(id: string) {
+  const heading = document.getElementById(id.startsWith('chapter-') ? id : `topic-${id}`)
   heading?.focus({ preventScroll: true })
   heading?.scrollIntoView({ block: 'start' })
   return Boolean(heading)
 }
 
-function Contents({ interview, topicId }: { interview: Interview; topicId?: string }) {
+type ReadingRound = Pick<Round, 'roundType' | 'label'> & { chapters: (Chapter & { questions: Question[] })[] }
+
+function Contents({ rounds, interviewId, topicId }: { rounds: ReadingRound[]; interviewId: string; topicId?: string }) {
   function navigate(event: MouseEvent<HTMLAnchorElement>, id: string) {
     if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
     const drawer = event.currentTarget.closest('details')
     if (drawer) drawer.open = false
     if (topicId === id) {
       event.preventDefault()
-      jumpToTopic(id)
+      jumpToSection(id)
     }
   }
 
   return <nav aria-label="文档目录">
-    {interview.rounds.map((round) => <div className="contents-round" key={round.roundType}>
-      <p>{round.label}</p>
-      <ul>
-        {round.questions.map((question) => <li key={question.id}>
-          <a href={`#/read/${interview.id}/${question.id}`} aria-current={topicId === question.id ? 'location' : undefined}
-            onClick={(event) => navigate(event, question.id)}>
-            <span>{question.seq}</span>{question.topic}
-          </a>
-        </li>)}
-      </ul>
+    {rounds.map((round) => <div className="contents-round" key={round.roundType}>
+      <p className="contents-round-title">{round.label}</p>
+      {round.chapters.map((chapter) => <div className="contents-chapter" key={chapter.id}>
+        <a className="contents-chapter-link" href={`#/read/${interviewId}/chapter-${chapter.id}`}
+          aria-current={topicId === `chapter-${chapter.id}` ? 'location' : undefined}
+          onClick={(event) => navigate(event, `chapter-${chapter.id}`)}>{chapter.title}</a>
+        <ul>
+          {chapter.questions.map((question) => <li key={question.id}>
+            <a href={`#/read/${interviewId}/${question.id}`} aria-current={topicId === question.id ? 'location' : undefined}
+              onClick={(event) => navigate(event, question.id)}>
+              <span>{question.seq}</span>{question.topic}
+            </a>
+          </li>)}
+        </ul>
+      </div>)}
     </div>)}
   </nav>
 }
 
+function answerParagraphs(answer: string) {
+  const sentences = answer.split(/(?<=。)(?=[\p{Script=Han}A-Z0-9])/u)
+  const paragraphs: string[] = []
+  for (const sentence of sentences) {
+    const previous = paragraphs.at(-1)
+    if (previous && previous.length < 85) paragraphs[paragraphs.length - 1] += sentence
+    else paragraphs.push(sentence)
+  }
+  return paragraphs
+}
+
 function Topic({ question }: { question: Question }) {
   const steps = readingDemos[question.id]
+  const [title, setup, ...explanation] = readingCopy[question.id]
   const headingId = `topic-${question.id}`
   return (
     <section className="reading-topic" aria-labelledby={headingId}>
-      <p className="reading-topic-meta">第 {question.seq} 题 <span>·</span> {questionLabels[question.type]}</p>
-      <h3 id={headingId} tabIndex={-1}>{question.topic}</h3>
-      <p className="reading-prompt">{question.question}</p>
-      <h4>解题思路</h4>
-      <p>{question.referenceAnswer}</p>
+      <p className="reading-topic-meta">第 {question.seq} 题 <span>·</span> {question.topic}</p>
+      <h4 id={headingId} tabIndex={-1}>{title}</h4>
+      <p className="reading-prompt">{setup}</p>
+      <div className="reading-explanation">{explanation.map((paragraph) => <p key={paragraph}>{paragraph}</p>)}</div>
       {steps && <TechnicalAnimation steps={steps} />}
       {question.followUps.length > 0 && <details className="reading-followups">
         <summary>追问与解析 <span>{question.followUps.length} 题</span></summary>
         <ol>
           {question.followUps.map((turn) => <li key={turn.question}>
-            <h4>{turn.question}</h4>
-            <p>{turn.referenceAnswer}</p>
+            <h5>{turn.question}</h5>
+            {answerParagraphs(turn.referenceAnswer).map((paragraph, index) => <p key={index}>{paragraph}</p>)}
           </li>)}
         </ol>
       </details>}
@@ -63,9 +82,16 @@ function Topic({ question }: { question: Question }) {
 export function ReadingView({ interview, topicId }: { interview: Interview; topicId?: string }) {
   const demoCount = interview.rounds.reduce((count, round) =>
     count + round.questions.filter((question) => readingDemos[question.id]).length, 0)
+  const rounds = interview.rounds.map((round): ReadingRound => ({
+    ...round,
+    chapters: round.chapters.map((chapter) => ({
+      ...chapter,
+      questions: round.questions.filter(({ id }) => chapter.questionIds.includes(id)),
+    })),
+  }))
 
   useEffect(() => {
-    if (!topicId || !jumpToTopic(topicId)) window.scrollTo(0, 0)
+    if (!topicId || !jumpToSection(topicId)) window.scrollTo(0, 0)
   }, [interview, topicId])
 
   return (
@@ -74,6 +100,7 @@ export function ReadingView({ interview, topicId }: { interview: Interview; topi
         <a href="#/" className="back-link">← 返回场次</a>
         <p className="room-meta">{interview.company}{interview.group !== 'ai' && <><span> ／ </span>{interview.role}</>}</p>
         <h1>{interview.title}</h1>
+        <p className="interview-opening">{interview.opening}</p>
         <div className="reading-header-actions">
           <p>{interview.roundCount} 轮 <span>·</span> {interview.questionCount} 题 <span>·</span> {demoCount} 个动画演示</p>
           <a className="button outline" href={`#/interview/${interview.id}`}>进入模拟面试 <span aria-hidden="true">↗</span></a>
@@ -82,16 +109,20 @@ export function ReadingView({ interview, topicId }: { interview: Interview; topi
       <div className="reading-layout">
         <aside className="reading-sidebar">
           <h2>文档目录</h2>
-          <Contents interview={interview} topicId={topicId} />
+          <Contents rounds={rounds} interviewId={interview.id} topicId={topicId} />
         </aside>
         <details className="reading-mobile-contents">
           <summary>文档目录</summary>
-          <Contents interview={interview} topicId={topicId} />
+          <Contents rounds={rounds} interviewId={interview.id} topicId={topicId} />
         </details>
         <article className="reading-article" aria-label="阅读文档">
-          {interview.rounds.map((round) => <section className="reading-round" key={round.roundType}>
+          {rounds.map((round) => <section className="reading-round" key={round.roundType}>
             <h2>{round.label}</h2>
-            {round.questions.map((question) => <Topic key={question.id} question={question} />)}
+            {round.chapters.map((chapter) => <section className="reading-chapter" key={chapter.id}>
+              <h3 id={`chapter-${chapter.id}`} tabIndex={-1}>{chapter.title}</h3>
+              <p>{chapter.intro}</p>
+              {chapter.questions.map((question) => <Topic key={question.id} question={question} />)}
+            </section>)}
           </section>)}
         </article>
       </div>

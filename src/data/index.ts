@@ -23,12 +23,20 @@ export type Question = FollowUp & {
   followUps: FollowUp[]
 }
 
+export type Chapter = {
+  id: string
+  title: string
+  intro: string
+  questionIds: string[]
+}
+
 export type Round = {
   roundType: string
   label: string
   intro: string
   thinkingTime: number
   estimatedSeconds: number
+  chapters: Chapter[]
   questions: Question[]
 }
 
@@ -41,6 +49,7 @@ export type InterviewCard = {
   group: Group
   difficulty: 'normal' | 'hard' | 'expert'
   title: string
+  opening: string
   topics: string[]
   color: string
   number: number

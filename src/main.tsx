@@ -100,7 +100,7 @@ function Home({ progress }: { progress: Progress }) {
   const normalized = query.trim().toLowerCase()
   const matches = catalog.filter((item) =>
     (track === 'all' || item.track === track) && (group === 'all' || item.group === group)
-    && (!normalized || `${item.company} ${item.role} ${item.title}`.toLowerCase().includes(normalized)))
+    && (!normalized || `${item.company} ${item.role} ${item.title} ${item.topics.join(' ')}`.toLowerCase().includes(normalized)))
   // Interleave company packs so the first view exposes both tracks.
   const ordered = [...matches].sort((a, b) => a.number - b.number)
   function chooseTrack(value: string) {
@@ -112,8 +112,8 @@ function Home({ progress }: { progress: Progress }) {
     <main className="home" id="main-content">
       <section className="hero wrap">
         <div className="hero-copy">
-          <h1>技术面试<br /><span>逐题读懂</span><b>。</b></h1>
-          <p>Java 后端与 AI 应用后端的面试题、解题思路和追问。用分步动画看懂关键技术，想练习时也可以进入模拟面试。</p>
+          <h1>跟着一道问题<br /><span>读懂一条链路</span><b>。</b></h1>
+          <p>付完款，订单页怎么还没更新？模型明明在输出，网页为什么迟迟不出字？从 Java 和 AI 后端的真实工程难题出发，沿着请求看原理、排故障、做设计。</p>
           <button className="button primary hero-action" type="button" onClick={() => {
             const title = document.getElementById('catalog-title')
             title?.focus({ preventScroll: true })
@@ -216,6 +216,7 @@ function InterviewRoute({ data, progress, settings, mutateProgress, audioSetting
         <div>
           <p className="room-meta">{card.company} <span>／</span> {card.role}</p>
           <h1>{card.title}</h1>
+          <p className="interview-opening">{card.opening}</p>
           <p className="card-distribution">{card.roundCount} 轮 <span>·</span> {card.questionCount} 题 <span>·</span> {difficultyLabels[card.difficulty]}</p>
           <p className="prepare-duration"><strong>{formatWatchingTime(card.estimatedSeconds)}</strong> · 1× 旁观全场</p>
           <ol className="prepare-rounds">

@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto'
 import { candidateReply, recordingSample, viewingTimeSeconds } from '../src/data/dialogue.mjs'
 import { aiCases, closingCase, companyCases, experimentCase, javaCases, ownershipCase, sharedCases } from './case-work.mjs'
 import { aiCore, aiProjects, javaCore, javaProjects } from './questions.mjs'
+import { planInterview } from './interview-editorial.mjs'
 
 const audioFolder = new URL('../public/audio/', import.meta.url)
 const sourceDurations = new URL('../src/data/recording-durations.json', import.meta.url)
@@ -30,11 +31,11 @@ function recordingDuration(role, text) {
 }
 
 const groups = [
-  { id: 'bytedance', name: '字节跳动', short: '字', count: 20, style: '事故追溯', colors: 'cyan' },
-  { id: 'alibaba', name: '阿里巴巴', short: '阿', count: 20, style: '一致性与系统边界', colors: 'orange' },
-  { id: 'tencent', name: '腾讯', short: '腾', count: 16, style: '场景排查与算法', colors: 'blue' },
-  { id: 'other', name: '其他大厂', short: '厂', count: 16, style: '稳定性与容量', colors: 'pink' },
-  { id: 'ai', name: 'AI 应用后端', short: 'AI', count: 32, style: '证据、评测与成本', colors: 'violet' },
+  { id: 'bytedance', name: '字节跳动', short: '字', count: 20, colors: 'cyan' },
+  { id: 'alibaba', name: '阿里巴巴', short: '阿', count: 20, colors: 'orange' },
+  { id: 'tencent', name: '腾讯', short: '腾', count: 16, colors: 'blue' },
+  { id: 'other', name: '其他大厂', short: '厂', count: 16, colors: 'pink' },
+  { id: 'ai', name: 'AI 应用后端', short: 'AI', count: 32, colors: 'violet' },
 ]
 const otherCompanies = [['美团', '美'], ['京东', '京'], ['快手', '快'], ['百度', '百']]
 
@@ -131,10 +132,7 @@ function selectQuestions(group, index) {
     let later = pick(engineering, index * 3 + 2)
     const foundation = pick(basics, index)
     if (later.id === foundation.id) later = pick(engineering, index * 3 + 3)
-    return [
-      ['basics', '一面：项目与 AI 工程', 50, [first, second, foundation]],
-      ['design', '二面：系统设计与上线', 70, [pick(designs, index), later, pick(designs, index + 1)]],
-    ]
+    return [first, second, foundation, pick(designs, index), later, pick(designs, index + 1)]
   }
 
   const starts = { bytedance: 0, alibaba: 2, tencent: 4, other: 6 }
@@ -149,31 +147,10 @@ function selectQuestions(group, index) {
   const algo = pick(algorithms, index)
   const scenario = pick(scenarios, index * 2 + offset)
   const architecture = pick(designs, index * 2 + offset)
-  if (group.id === 'tencent') {
-    return [
-      ['basics', '一面：项目、算法与基础', 50, [first, second, algo, base]],
-      ['scenarios', '二面：线上场景', 60, [scenario, architecture]],
-    ]
-  }
-  if (group.id === 'alibaba') {
-    return [
-      ['basics', '一面：项目与基础', 55, [first, second, base]],
-      ['design', '二面：系统设计', 70, [architecture, algo]],
-      ['manager', '三面：业务判断与稳定性', 50, [scenario, pick(scenarios, index * 2 + offset + 1)]],
-    ]
-  }
-  return [
-    ['basics', '一面：基础与项目', 50, [first, second, base]],
-    ['scenarios', '二面：业务场景', 45, [scenario, algo]],
-    ['design', '三面：系统设计', 65, [architecture, pick(designs, index * 2 + offset + 1)]],
-  ]
-}
-
-const roundFocus = {
-  basics: '从一段项目经历开始，明确个人职责、规模和结果，再核对基础与现场推演。',
-  scenarios: '根据新出现的指标和用户反馈缩小范围，给出验证、止损与恢复步骤。',
-  design: '先对齐约束，再讨论方案、代价、故障边界与上线验收。',
-  manager: '结合业务目标，说明优先级、协作和交接，最后留出反问时间。',
+  const selected = [first, second, base, algo, scenario, architecture]
+  if (group.id === 'tencent') return selected
+  return [...selected, group.id === 'alibaba'
+    ? pick(scenarios, index * 2 + offset + 1) : pick(designs, index * 2 + offset + 1)]
 }
 
 function rotated(items, index) {
@@ -181,33 +158,21 @@ function rotated(items, index) {
   return [...items.slice(start), ...items.slice(0, start)]
 }
 
-function expandRounds(group, index, rounds) {
+function expandQuestions(group, index, selected) {
   const isAI = group.id === 'ai'
   const bank = isAI ? aiCases : javaCases
   const core = isAI ? [...aiCore, ...javaCore.slice(0, 7)] : javaCore
-  const reservedIds = new Set(rounds.flatMap(([, , , questions]) => questions.map(({ id }) => id)))
-  const byKind = [
-    rotated(core.filter((question) => question.type === 'technical' && !reservedIds.has(question.id)), index),
-    rotated(core.filter((question) => question.type === 'system-design' && !reservedIds.has(question.id)), index),
-  ]
-  for (const source of [...byKind[0].slice(0, 5), ...byKind[1].slice(0, 2)]) {
-    const target = source.type === 'system-design' ? rounds.find((round) => round[0] === 'design') ?? rounds.at(-1)
-      : source.id.startsWith('cache') || ['jmm', 'gc', 'chm', 'spring', 'index', 'mvcc', 'pool'].includes(source.id)
-        ? rounds[0] : rounds[1]
-    target[3].push(source)
-  }
-  const cases = [...rotated(bank, index), ...rotated(sharedCases, index), experimentCase, companyCases[group.id]]
-  const designRound = rounds.find((round) => round[0] === 'design') ?? rounds.at(-1)
-  const opsRound = rounds.find((round) => round[0] === 'scenarios') ?? rounds[1]
-  const managementRound = rounds.find((round) => round[0] === 'manager')
-  for (const item of cases) {
-    const target = item.category === 'foundation' ? rounds[0]
-      : managementRound && ['case-release', 'case-timeline', 'case-budget', 'case-authz'].includes(item.id) ? managementRound
-      : item.category === 'operations' ? opsRound : designRound
-    target[3].push(item)
-  }
-  rounds.at(-1)[3].push(ownershipCase, closingCase)
-  return rounds
+  const reservedIds = new Set(selected.map(({ id }) => id))
+  const remaining = core.filter(({ id }) => !reservedIds.has(id))
+  const technical = rotated(remaining.filter(({ type }) => type === 'technical'), index).slice(0, 5)
+  const designs = rotated(remaining.filter(({ type }) => type === 'system-design'), index).slice(0, 2)
+  return [...selected, ...technical, ...designs, ...bank, ...sharedCases,
+    experimentCase, companyCases[group.id], ownershipCase, closingCase]
+}
+
+const roundTimes = {
+  ai: [50, 70], tencent: [50, 60], alibaba: [55, 70, 50],
+  bytedance: [50, 45, 65], other: [50, 45, 65],
 }
 
 function makeInterview(group, index) {
@@ -218,14 +183,18 @@ function makeInterview(group, index) {
   const id = [group.id, 'backend', String(index + 1).padStart(3, '0')].join('-')
   const difficulty = index % 5 === 2 ? 'expert' : index % 3 === 1 ? 'normal' : 'hard'
   const selected = selectQuestions(group, index)
-  const topics = [selected[0][3][0].topic, selected[1][3][0].topic]
+  const sources = expandQuestions(group, index, selected)
+  const { title, opening, rounds: plan } = planInterview(group.id, index, selected[0], roundTimes[group.id], sources)
+  const topics = sources.map(({ topic }) => topic)
   let seq = 0
-  const rounds = expandRounds(group, index, selected).map(([roundType, label, time, sources]) => {
+  const rounds = plan.map(({ roundType, label, time, intro, chapters }) => {
     const thinkingTime = time + (difficulty === 'normal' ? 10 : difficulty === 'expert' ? -10 : 0)
     const round = {
-      roundType, label, thinkingTime,
-      intro: `本轮模拟${isAI ? ' AI 应用后端' : company}${label}。${roundFocus[roundType]}评估重点是${group.style}。`,
-      questions: sources.map((q) => makeQuestion(q, group, ++seq, thinkingTime)),
+      roundType, label, intro, thinkingTime,
+      chapters: chapters.map(({ id, title, intro, questions }) => ({
+        id, title, intro, questionIds: questions.map(({ id }) => id),
+      })),
+      questions: chapters.flatMap(({ questions }) => questions.map(q => makeQuestion(q, group, ++seq, thinkingTime))),
     }
     return { ...round, estimatedSeconds: viewingTimeSeconds([round], recordingDuration) }
   })
@@ -234,7 +203,7 @@ function makeInterview(group, index) {
   return {
     id, company, short, role, track, difficulty, topics, rounds, group: group.id,
     estimatedSeconds, questionCount: seq, roundCount: rounds.length, color: group.colors, number: index + 1,
-    title: topics.join(' · '),
+    title, opening,
   }
 }
 

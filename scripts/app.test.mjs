@@ -3,6 +3,7 @@ import { readFile } from 'node:fs/promises'
 import { mock, test } from 'node:test'
 import ts from 'typescript'
 import { unpackInterview } from '../src/data/chunk.mjs'
+import { readingCopy } from '../src/data/reading-copy.mjs'
 import { readingDemos } from '../src/data/reading-demos.mjs'
 import { candidateReply, nextTurnPauseMs, recordingSample, roundBriefingMs, spokenLineMs, speechRate, viewingTimeSeconds } from '../src/data/dialogue.mjs'
 
@@ -60,7 +61,7 @@ test('catalog generates 104 distinct scripts with complete question IDs and foll
       assert.equal(item.roundCount, item.rounds.length)
       assert.equal(new Set(questions.map((q) => q.id)).size, questions.length)
       assert.equal(questions[0].type, 'project-deep-dive')
-      assert.equal(questions[1].type, 'project-deep-dive')
+      assert.equal(questions.filter((question) => question.type === 'project-deep-dive').length, 3)
       for (const [i, question] of questions.entries()) {
         assert.equal(question.seq, i + 1)
         assert(question.referenceAnswer && question.followUps.every((turn) => turn.question && turn.referenceAnswer))
@@ -70,6 +71,42 @@ test('catalog generates 104 distinct scripts with complete question IDs and foll
       signatures.add(questions.map((q) => q.id).join('|'))
     }
     assert.equal(signatures.size, chunk.length)
+  }
+})
+
+test('all scenes have distinct scenario titles and a continuous chapter outline', async () => {
+  const catalog = await json('catalog')
+  assert.equal(new Set(catalog.map(({ title }) => title)).size, catalog.length)
+  for (const group of new Set(catalog.map(({ group }) => group))) {
+    for (const interview of await interviewsIn(group)) {
+      const chapters = interview.rounds.flatMap(({ chapters }) => chapters)
+      const ids = chapters.map(({ id }) => id)
+      const before = (earlier, later) => {
+        assert(ids.includes(earlier) && ids.includes(later) && ids.indexOf(earlier) < ids.indexOf(later),
+          `${interview.id}: ${earlier} should come before ${later}`)
+      }
+      assert(interview.opening)
+      assert.equal(ids[0], 'opening')
+      assert.equal(ids.at(-1), 'delivery')
+      assert.equal(ids.length, new Set(ids).size)
+      if (group === 'ai') {
+        before('knowledge', 'streaming')
+        before('streaming', 'actions')
+        before('actions', 'routing')
+        before('routing', 'evaluation')
+      } else {
+        before('runtime', 'database')
+        before('database', 'code')
+        before('code', 'state')
+        before('state', 'incidents')
+        before('incidents', 'architecture')
+      }
+      for (const round of interview.rounds) {
+        assert.deepEqual(round.chapters.flatMap(({ questionIds }) => questionIds), round.questions.map(({ id }) => id))
+        assert(round.chapters.every(chapter => chapter.questionIds.length > 0 && chapter.title && chapter.intro))
+      }
+      assert.deepEqual(new Set(interview.topics), new Set(interview.rounds.flatMap(({ questions }) => questions.map(({ topic }) => topic))))
+    }
   }
 })
 
@@ -107,6 +144,8 @@ test('every reading document has a complete animation for each technical topic',
   for (const group of groups) {
     for (const interview of await interviewsIn(group)) {
       for (const question of interview.rounds.flatMap(({ questions }) => questions)) {
+        const copy = readingCopy[question.id]
+        assert(copy?.length >= 3 && copy.every(paragraph => paragraph.trim()), `${interview.id}: ${question.id}`)
         if (question.type === 'closing') continue
         const steps = readingDemos[question.id]
         assert.equal(steps?.length, 3, `${interview.id}: ${question.id}`)

@@ -79,6 +79,9 @@ select, input, textarea {
 .hero-action { margin-top: 24px; min-height: 46px; }
 .stage { background: var(--stage); color: var(--on-stage); border-radius: var(--radius); border: 1px solid #26382b; }
 .stage-top { display: flex; justify-content: space-between; gap: 12px; color: var(--stage-muted); align-items: center; font-size: 12px; }
+.stage-chapter { margin-top: 12px; color: var(--stage-muted); font-size: 13px; line-height: 1.65; }
+.stage-chapter strong { color: var(--on-stage); }
+.stage-chapter p { margin-top: 3px; }
 .live { display: inline-flex; align-items: center; gap: 7px; color: #daecc6; font-weight: 700; }
 .live i { width: 7px; height: 7px; border-radius: 50%; background: #bbeb81; box-shadow: 0 0 13px #95dc6291; }
 .stage[data-paused="true"] * { animation-play-state: paused; }

@@ -102,6 +102,7 @@ export function Stage({
 
   const { index, phase, revision, line, ownership, deadline, step, completed, paused } = session
   const { round, question, roundIndex } = session.items[index]
+  const chapter = round.chapters.find(({ questionIds }) => questionIds.includes(question.id))
   const isAnswering = phase === 'thinking' || phase === 'waiting'
   const isSpokenPhase = phase === 'asking' || phase === 'auto-answer' || phase === 'user-answer'
   const started = playing?.revision === revision
@@ -254,7 +255,7 @@ export function Stage({
       <ol className="rounds" aria-label="面试轮次">
         {interview.rounds.map((entry, i) => (
           <li key={entry.label} className={i === roundIndex ? 'current-round' : ''} aria-current={i === roundIndex ? 'step' : undefined}>
-            <span>{i < roundIndex || phase === 'finished' ? '✓' : `0${i + 1}`}</span>{entry.label.split('：')[1]}
+            <span>{i < roundIndex || phase === 'finished' ? '✓' : `0${i + 1}`}</span>{entry.label.split(' · ')[1]}
           </li>
         ))}
       </ol>
@@ -265,6 +266,12 @@ export function Stage({
             <span className="live" role="status"><i />{phase === 'finished' ? '面试结束' : paused ? '面试已暂停' : '模拟面试进行中'}</span>
             <span className="stage-counter">{phase === 'finished' ? session.items.length : index + 1} / {session.items.length} 题</span>
           </div>
+          {phase !== 'intro' && phase !== 'finished' && chapter && (
+            <div className="stage-chapter">
+              <strong>{chapter.title}</strong>
+              {chapter.questionIds[0] === question.id && chapter.id !== 'opening' && <p>{chapter.intro}</p>}
+            </div>
+          )}
           <div className="actors">
             <Actor role="interviewer" status={interviewerStatus} label={interviewerLabel} />
             <span className="stage-divider" aria-hidden="true" />
