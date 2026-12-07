@@ -3,6 +3,7 @@ import { readFile } from 'node:fs/promises'
 import { mock, test } from 'node:test'
 import ts from 'typescript'
 import { unpackInterview } from '../src/data/chunk.mjs'
+import { readingCases, readingFollowUps } from '../src/data/reading-cases.mjs'
 import { readingCopy } from '../src/data/reading-copy.mjs'
 import { readingDemos } from '../src/data/reading-demos.mjs'
 import { candidateReply, nextTurnPauseMs, recordingSample, roundBriefingMs, spokenLineMs, speechRate, viewingTimeSeconds } from '../src/data/dialogue.mjs'
@@ -156,6 +157,39 @@ test('every reading document has a complete animation for each technical topic',
     }
   }
   assert.deepEqual(Object.keys(readingDemos).sort(), [...covered].sort())
+})
+
+test('evidence cases cover the applied chapters and expanded follow-ups link to cases in the same interview', async () => {
+  const groups = new Set((await json('catalog')).map(({ group }) => group))
+  const coveredCases = new Set()
+  const linkedFollowUps = new Set()
+  for (const group of groups) {
+    for (const interview of await interviewsIn(group)) {
+      const questions = interview.rounds.flatMap(({ questions }) => questions)
+      const ids = new Set(questions.map(question => question.id))
+      for (const { id, followUps } of questions) {
+        if (readingCases[id]) coveredCases.add(id)
+        const expanded = readingFollowUps[id]
+        if (!expanded) continue
+        assert(followUps.some(turn => turn.question === expanded.question), `${interview.id} is missing the expanded follow-up`)
+        assert(readingCases[expanded.caseId] && ids.has(expanded.caseId), `${interview.id} links to a missing case`)
+        assert(expanded.answer.length >= 2 && expanded.answer.every(paragraph => paragraph.trim()))
+        linkedFollowUps.add(id)
+      }
+      for (const { id, questionIds } of interview.rounds.flatMap(({ chapters }) => chapters)) {
+        if (id === 'opening' || (group === 'ai' && id === 'runtime')) continue
+        assert(questionIds.some(questionId => readingCases[questionId]), `${interview.id}: ${id} is missing a walkthrough`)
+      }
+    }
+  }
+  assert.deepEqual(coveredCases, new Set(Object.keys(readingCases)))
+  assert.deepEqual(linkedFollowUps, new Set(Object.keys(readingFollowUps)))
+  for (const [id, { title, steps, checks }] of Object.entries(readingCases)) {
+    assert(title.trim() && steps.length >= 2 && checks.length > 0 && checks.every(check => check.trim()), id)
+    assert(steps.every(step => step.question.trim() && step.evidence.trim()
+      && step.answer.length > 0 && step.answer.every(paragraph => paragraph.trim())), id)
+    assert.equal(new Set(steps.map(step => step.question)).size, steps.length, id)
+  }
 })
 
 test('watch time accounts for long recordings and keeps the transcript reading minimum', () => {

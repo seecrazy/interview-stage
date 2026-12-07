@@ -7,6 +7,7 @@
 | [src/main.tsx](src/main.tsx) | 场次目录、Hash 路由、场次加载、模拟准备与音频设置 |
 | [src/ReadingView.tsx](src/ReadingView.tsx)、[src/reading.css](src/reading.css) | 阅读页、题目直达、响应式目录与打印样式 |
 | [scripts/interview-editorial.mjs](scripts/interview-editorial.mjs)、[src/data/reading-copy.mjs](src/data/reading-copy.mjs) | 场次标题、开场情境、章节编排和阅读正文 |
+| [src/data/reading-cases.mjs](src/data/reading-cases.mjs) | 分步证据、参考分析、回归验收与阅读版追问扩写 |
 | [src/TechnicalAnimation.tsx](src/TechnicalAnimation.tsx)、[src/data/reading-demos.mjs](src/data/reading-demos.mjs) | 动画播放控件与按题目 ID 编写的分步内容 |
 | [scripts/questions.mjs](scripts/questions.mjs)、[scripts/case-work.mjs](scripts/case-work.mjs)、[scripts/generate.mjs](scripts/generate.mjs) | 核心题、场景案例、面试编排和分块生成 |
 | [src/data/index.ts](src/data/index.ts)、[src/data/chunk.mjs](src/data/chunk.mjs) | 场次数据类型、目录、分块加载和还原 |
@@ -23,6 +24,8 @@
 3. 新增技术题时，在 `src/data/reading-demos.mjs` 用相同题目 ID 添加三步演示。每步包含短标题、示例数据或状态、因果解释。具体数值可以用作示例，流程应与正文章节中的约束一致。
 4. 运行 `npm test`。它会重建生成数据，校验章节先后、同场题目 ID 唯一、追问完整性、正文与动画覆盖和纯台词时长。`dev` 和 `build` 也会生成数据，生成产物位于 `src/data/generated/`。
 5. 在阅读版打开修改的场次，检查章节和题目链接、正文、追问及对应动画。修改了模拟发言时，按下节补录音频。
+
+扩写推演时，每次追问补一条会改变判断的证据，例如最终送入模型的片段、消费位点或请求时间线。分析写清看到不同结果该去查哪一层，最后用能复现的输入和预期结果验收。现有示例使用构造的现场记录。
 
 ## 语音维护
 

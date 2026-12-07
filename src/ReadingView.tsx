@@ -1,5 +1,6 @@
 import { useEffect, type MouseEvent } from 'react'
 import { type Chapter, type Interview, type Question, type Round } from './data'
+import { readingCases, readingFollowUps, type ReadingCase } from './data/reading-cases.mjs'
 import { readingCopy } from './data/reading-copy.mjs'
 import { readingDemos } from './data/reading-demos.mjs'
 import { TechnicalAnimation } from './TechnicalAnimation'
@@ -55,8 +56,35 @@ function answerParagraphs(answer: string) {
   return paragraphs
 }
 
-function Topic({ question }: { question: Question }) {
+function CaseWalkthrough({ id, walkthrough }: { id: string; walkthrough: ReadingCase }) {
+  const headingId = `evidence-${id}`
+  return (
+    <section className="reading-case" aria-labelledby={headingId}>
+      <h5 id={headingId}>{walkthrough.title}</h5>
+      <ol className="case-steps">
+        {walkthrough.steps.map((step, index) => <li key={step.question}>
+          <details className="case-step" open={index === 0}>
+            <summary>{step.question}</summary>
+            <pre className="case-evidence">{step.evidence}</pre>
+            <details className="case-analysis">
+              <summary>查看分析</summary>
+              {step.answer.map((paragraph) => <p key={paragraph}>{paragraph}</p>)}
+            </details>
+          </details>
+        </li>)}
+      </ol>
+      <details className="case-checks">
+        <summary>回归怎么验</summary>
+        <ul>{walkthrough.checks.map((check) => <li key={check}>{check}</li>)}</ul>
+      </details>
+    </section>
+  )
+}
+
+function Topic({ question, interviewId }: { question: Question; interviewId: string }) {
   const steps = readingDemos[question.id]
+  const walkthrough = readingCases[question.id]
+  const expandedFollowUp = readingFollowUps[question.id]
   const [title, setup, ...explanation] = readingCopy[question.id]
   const headingId = `topic-${question.id}`
   return (
@@ -64,15 +92,20 @@ function Topic({ question }: { question: Question }) {
       <p className="reading-topic-meta">第 {question.seq} 题 <span>·</span> {question.topic}</p>
       <h4 id={headingId} tabIndex={-1}>{title}</h4>
       <p className="reading-prompt">{setup}</p>
+      {walkthrough && <CaseWalkthrough id={question.id} walkthrough={walkthrough} />}
       <div className="reading-explanation">{explanation.map((paragraph) => <p key={paragraph}>{paragraph}</p>)}</div>
       {steps && <TechnicalAnimation steps={steps} />}
       {question.followUps.length > 0 && <details className="reading-followups">
         <summary>追问与解析 <span>{question.followUps.length} 题</span></summary>
         <ol>
-          {question.followUps.map((turn) => <li key={turn.question}>
-            <h5>{turn.question}</h5>
-            {answerParagraphs(turn.referenceAnswer).map((paragraph, index) => <p key={index}>{paragraph}</p>)}
-          </li>)}
+          {question.followUps.map((turn) => {
+            const expanded = expandedFollowUp?.question === turn.question ? expandedFollowUp : undefined
+            return <li key={turn.question}>
+              <h5>{turn.question}</h5>
+              {(expanded?.answer ?? answerParagraphs(turn.referenceAnswer)).map((paragraph) => <p key={paragraph}>{paragraph}</p>)}
+              {expanded && <p><a className="reading-case-link" href={`#/read/${interviewId}/${expanded.caseId}`}>用一条错答逐步练习 →</a></p>}
+            </li>
+          })}
         </ol>
       </details>}
     </section>
@@ -121,7 +154,7 @@ export function ReadingView({ interview, topicId }: { interview: Interview; topi
             {round.chapters.map((chapter) => <section className="reading-chapter" key={chapter.id}>
               <h3 id={`chapter-${chapter.id}`} tabIndex={-1}>{chapter.title}</h3>
               <p>{chapter.intro}</p>
-              {chapter.questions.map((question) => <Topic key={question.id} question={question} />)}
+              {chapter.questions.map((question) => <Topic key={question.id} question={question} interviewId={interview.id} />)}
             </section>)}
           </section>)}
         </article>
