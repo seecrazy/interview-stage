@@ -2,7 +2,9 @@ import { useEffect, type MouseEvent } from 'react'
 import { type Chapter, type Interview, type Question, type Round } from './data'
 import { readingCases, readingFollowUps, type ReadingCase } from './data/reading-cases.mjs'
 import { readingCopy } from './data/reading-copy.mjs'
+import { readingDepth } from './data/reading-depth.mjs'
 import { readingDemos } from './data/reading-demos.mjs'
+import { followUpNotes, scaleExamples, scaleQuestion } from './data/reading-followups.mjs'
 import { TechnicalAnimation } from './TechnicalAnimation'
 
 function jumpToSection(id: string) {
@@ -86,23 +88,30 @@ function Topic({ question, interviewId }: { question: Question; interviewId: str
   const walkthrough = readingCases[question.id]
   const expandedFollowUp = readingFollowUps[question.id]
   const [title, setup, ...explanation] = readingCopy[question.id]
+  const [conclusion, application, example] = readingDepth[question.id]
   const headingId = `topic-${question.id}`
   return (
     <section className="reading-topic" aria-labelledby={headingId}>
       <p className="reading-topic-meta">第 {question.seq} 题 <span>·</span> {question.topic}</p>
       <h4 id={headingId} tabIndex={-1}>{title}</h4>
       <p className="reading-prompt">{setup}</p>
-      {walkthrough && <CaseWalkthrough id={question.id} walkthrough={walkthrough} />}
+      <p className="reading-conclusion">{conclusion}</p>
+      {example && <pre className="case-evidence reading-example"><code>{example}</code></pre>}
       <div className="reading-explanation">{explanation.map((paragraph) => <p key={paragraph}>{paragraph}</p>)}</div>
+      <p className="reading-validation">{application}</p>
       {steps && <TechnicalAnimation steps={steps} />}
+      {walkthrough && <CaseWalkthrough id={question.id} walkthrough={walkthrough} />}
       {question.followUps.length > 0 && <details className="reading-followups">
         <summary>追问与解析 <span>{question.followUps.length} 题</span></summary>
         <ol>
           {question.followUps.map((turn) => {
             const expanded = expandedFollowUp?.question === turn.question ? expandedFollowUp : undefined
+            const [followUp, practice] = followUpNotes[turn.question]
+            const validation = turn.question === scaleQuestion ? scaleExamples[question.id] : practice
             return <li key={turn.question}>
-              <h5>{turn.question}</h5>
+              <h5>{followUp}</h5>
               {(expanded?.answer ?? answerParagraphs(turn.referenceAnswer)).map((paragraph) => <p key={paragraph}>{paragraph}</p>)}
+              <p className="reading-validation">{validation}</p>
               {expanded && <p><a className="reading-case-link" href={`#/read/${interviewId}/${expanded.caseId}`}>用一条错答逐步练习 →</a></p>}
             </li>
           })}

@@ -63,6 +63,14 @@
 .reading-explanation p + p, .reading-followups p + p { margin-top: 8px; }
 .reading-prompt, .reading-explanation p, .reading-followups p { font-size: 15px; white-space: pre-line; }
 .reading-prompt { padding: 1px 0 1px 12px; border-left: 3px solid #aac39e; color: #475746; }
+.reading-conclusion { margin-top: 13px; font-size: 16px; font-weight: 700; }
+.reading-topic .reading-validation {
+  margin-top: 10px;
+  padding-inline-start: 11px;
+  border-inline-start: 2px solid #b1c7a8;
+  color: #405342;
+  font-size: 14px;
+}
 .reading-followups { margin-top: 16px; border-top: 1px solid var(--line); padding-top: 10px; }
 .reading-followups summary, .reading-mobile-contents summary { cursor: pointer; font-weight: 750; color: var(--green); font-size: 14px; }
 .reading-followups summary span { color: var(--muted); margin-left: 6px; font-size: 12px; }
@@ -91,6 +99,7 @@
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+.reading-example code { font: inherit; }
 .case-analysis { margin: 4px 0 10px; }
 .case-analysis summary, .case-checks summary { color: var(--green); }
 .case-analysis p, .case-checks li { font-size: 14px; }

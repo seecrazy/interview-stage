@@ -8,6 +8,7 @@
 | [src/ReadingView.tsx](src/ReadingView.tsx)、[src/reading.css](src/reading.css) | 阅读页、题目直达、响应式目录与打印样式 |
 | [scripts/interview-editorial.mjs](scripts/interview-editorial.mjs)、[src/data/reading-copy.mjs](src/data/reading-copy.mjs) | 场次标题、开场情境、章节编排和阅读正文 |
 | [src/data/reading-cases.mjs](src/data/reading-cases.mjs) | 分步证据、参考分析、回归验收与阅读版追问扩写 |
+| [src/data/reading-depth.mjs](src/data/reading-depth.mjs)、[src/data/reading-followups.mjs](src/data/reading-followups.mjs) | 主问结论、代码与验证方法，以及全部追问的阅读版问法和验证细节 |
 | [src/TechnicalAnimation.tsx](src/TechnicalAnimation.tsx)、[src/data/reading-demos.mjs](src/data/reading-demos.mjs) | 动画播放控件与按题目 ID 编写的分步内容 |
 | [scripts/questions.mjs](scripts/questions.mjs)、[scripts/case-work.mjs](scripts/case-work.mjs)、[scripts/generate.mjs](scripts/generate.mjs) | 核心题、场景案例、面试编排和分块生成 |
 | [src/data/index.ts](src/data/index.ts)、[src/data/chunk.mjs](src/data/chunk.mjs) | 场次数据类型、目录、分块加载和还原 |
@@ -20,7 +21,7 @@
 ## 题库与动画维护
 
 1. 修改核心题或案例源。调整题序时保留已发布的场次 ID 和题目 ID，它们同时用于深链接、动画查找和进度记录。
-2. 按理解上的先后顺序把题目加入 `scripts/interview-editorial.mjs` 的对应章节。在 `src/data/reading-copy.mjs` 用一个具体问题开头，解释现象、判断依据和处理方案。场次标题位置对应稳定场次 ID，新增场次时同步补标题。
+2. 按前置知识把题目加入 `scripts/interview-editorial.mjs` 的对应章节。在 `src/data/reading-copy.mjs` 编写问题与机制说明，在 `reading-depth.mjs` 给出直接结论、验证方法和适用时的代码。新增或修改追问时同步维护 `reading-followups.mjs` 的映射与实验。新增场次时按稳定场次 ID 补一个标题。
 3. 新增技术题时，在 `src/data/reading-demos.mjs` 用相同题目 ID 添加三步演示。每步包含短标题、示例数据或状态、因果解释。具体数值可以用作示例，流程应与正文章节中的约束一致。
 4. 运行 `npm test`。它会重建生成数据，校验章节先后、同场题目 ID 唯一、追问完整性、正文与动画覆盖和纯台词时长。`dev` 和 `build` 也会生成数据，生成产物位于 `src/data/generated/`。
 5. 在阅读版打开修改的场次，检查章节和题目链接、正文、追问及对应动画。修改了模拟发言时，按下节补录音频。

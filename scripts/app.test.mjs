@@ -5,7 +5,9 @@ import ts from 'typescript'
 import { unpackInterview } from '../src/data/chunk.mjs'
 import { readingCases, readingFollowUps } from '../src/data/reading-cases.mjs'
 import { readingCopy } from '../src/data/reading-copy.mjs'
+import { readingDepth } from '../src/data/reading-depth.mjs'
 import { readingDemos } from '../src/data/reading-demos.mjs'
+import { followUpNotes, scaleExamples, scaleQuestion } from '../src/data/reading-followups.mjs'
 import { candidateReply, nextTurnPauseMs, recordingSample, roundBriefingMs, spokenLineMs, speechRate, viewingTimeSeconds } from '../src/data/dialogue.mjs'
 
 const project = new URL('../', import.meta.url)
@@ -157,6 +159,35 @@ test('every reading document has a complete animation for each technical topic',
     }
   }
   assert.deepEqual(Object.keys(readingDemos).sort(), [...covered].sort())
+})
+
+test('every reading question and follow-up has its own conclusion or practical verification', async () => {
+  const groups = new Set((await json('catalog')).map(({ group }) => group))
+  const topics = new Set()
+  const followUps = new Set()
+  const scaleTopics = new Set()
+  for (const group of groups) {
+    for (const interview of await interviewsIn(group)) {
+      for (const { id, followUps: turns } of interview.rounds.flatMap(({ questions }) => questions)) {
+        const depth = readingDepth[id]
+        assert(depth?.length >= 2 && depth.every(field => field.trim()), `${interview.id}: ${id}`)
+        topics.add(id)
+        for (const { question } of turns) {
+          const note = followUpNotes[question]
+          assert(note?.length === 2 && note.every(field => field.trim()), `${interview.id}: ${question}`)
+          assert.notEqual(note[0], question)
+          followUps.add(question)
+          if (question === scaleQuestion) {
+            assert(scaleExamples[id]?.trim(), id)
+            scaleTopics.add(id)
+          }
+        }
+      }
+    }
+  }
+  assert.deepEqual(topics, new Set(Object.keys(readingDepth)))
+  assert.deepEqual(followUps, new Set(Object.keys(followUpNotes)))
+  assert.deepEqual(scaleTopics, new Set(Object.keys(scaleExamples)))
 })
 
 test('evidence cases cover the applied chapters and expanded follow-ups link to cases in the same interview', async () => {
