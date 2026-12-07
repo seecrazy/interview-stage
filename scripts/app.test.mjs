@@ -3,6 +3,7 @@ import { readFile } from 'node:fs/promises'
 import { mock, test } from 'node:test'
 import ts from 'typescript'
 import { unpackInterview } from '../src/data/chunk.mjs'
+import { readingDemos } from '../src/data/reading-demos.mjs'
 import { candidateReply, nextTurnPauseMs, recordingSample, roundBriefingMs, spokenLineMs, speechRate, viewingTimeSeconds } from '../src/data/dialogue.mjs'
 
 const project = new URL('../', import.meta.url)
@@ -98,6 +99,24 @@ test('every interview exceeds 40 minutes of spoken content alone at normal speed
       for (const round of interview.rounds) assert.equal(round.estimatedSeconds, viewingTimeSeconds([round], durationOf))
     }
   }
+})
+
+test('every reading document has a complete animation for each technical topic', async () => {
+  const groups = new Set((await json('catalog')).map(({ group }) => group))
+  const covered = new Set()
+  for (const group of groups) {
+    for (const interview of await interviewsIn(group)) {
+      for (const question of interview.rounds.flatMap(({ questions }) => questions)) {
+        if (question.type === 'closing') continue
+        const steps = readingDemos[question.id]
+        assert.equal(steps?.length, 3, `${interview.id}: ${question.id}`)
+        assert.equal(new Set(steps.map(([label]) => label)).size, steps.length, question.id)
+        assert(steps.every((step) => step.length === 3 && step.every((field) => field.trim())), question.id)
+        covered.add(question.id)
+      }
+    }
+  }
+  assert.deepEqual(Object.keys(readingDemos).sort(), [...covered].sort())
 })
 
 test('watch time accounts for long recordings and keeps the transcript reading minimum', () => {

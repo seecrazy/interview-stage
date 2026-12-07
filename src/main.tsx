@@ -1,12 +1,16 @@
-import { StrictMode, useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { StrictMode, useCallback, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { AudioSettings, sourceLabels } from './AudioSettings'
 import { catalog, difficultyLabels, formatWatchingTime, loadInterview, tracks, type Interview, type InterviewCard, type Ownership } from './data'
-import { Portrait, Stage } from './Stage'
+import { ReadingView } from './ReadingView'
+import { Stage } from './Stage'
+import { TechnicalAnimation } from './TechnicalAnimation'
+import { readingDemos } from './data/reading-demos.mjs'
 import type { Completion } from './session'
 import { readSettings, unlockSpeech, writeSettings, type Settings } from './speech'
 import { progressFor, readProgress, recordCompletions, toggleMastered, writeProgress, type Progress } from './storage'
 import './styles.css'
+import './reading.css'
 
 const groupOptions = [
   ['all', '所有公司'],
@@ -17,20 +21,25 @@ const groupOptions = [
   ['ai', 'AI 应用后端'],
 ]
 const pageSize = 12
+const interviewPath = /^\/(interview|read)\/([a-z0-9-]+)(?:\/([a-z0-9-]+))?\/?$/
 
 function subscribeHash(callback: () => void) {
   window.addEventListener('hashchange', callback)
   return () => window.removeEventListener('hashchange', callback)
 }
 
-function HashRouter({ children }: { children: (path: string) => React.ReactNode }) {
+function HashRouter({ children }: { children: (path: string) => ReactNode }) {
   const path = useSyncExternalStore(subscribeHash, () => window.location.hash.slice(1) || '/')
-  useEffect(() => { window.scrollTo(0, 0) }, [path])
+  useEffect(() => {
+    const route = interviewPath.exec(path)
+    if (route?.[1] !== 'read' || !route[3]) window.scrollTo(0, 0)
+  }, [path])
   return children(path)
 }
 
-function Header({ settings, onMute, onSettings, onSpeed }: {
+function Header({ settings, showAudio, onMute, onSettings, onSpeed }: {
   settings: Settings
+  showAudio: boolean
   onMute: () => void
   onSettings: () => void
   onSpeed: (speed: number) => void
@@ -42,7 +51,7 @@ function Header({ settings, onMute, onSettings, onSpeed }: {
           <span className="logo" aria-hidden="true"><i /><i /><i /></span>
           <span>面试现场</span>
         </a>
-        <div className="header-actions">
+        {showAudio && <div className="header-actions">
           <label className="sr-only" htmlFor="speed">播放速度</label>
           <select className="speed-select" id="speed" value={settings.speed} onChange={(event) => onSpeed(Number(event.target.value))}>
             {[0.75, 1, 1.25, 1.5, 2].map((speed) => <option key={speed} value={speed}>{speed}×</option>)}
@@ -52,29 +61,9 @@ function Header({ settings, onMute, onSettings, onSpeed }: {
             {settings.source === 'silent' ? '已静音' : '声音开启'}
           </button>
           <button type="button" className="button header-button" onClick={onSettings}>语音设置</button>
-        </div>
+        </div>}
       </div>
     </header>
-  )
-}
-
-function PreviewStage() {
-  return (
-    <div className="hero-stage">
-      <div className="preview-top">
-        <span className="live"><i />舞台预览</span>
-        <span>项目深挖</span>
-      </div>
-      <div className="preview-roles">
-        <div className="preview-actor"><Portrait role="interviewer" /><span>面试官</span></div>
-        <span className="preview-divider" aria-hidden="true" />
-        <div className="preview-actor"><Portrait role="candidate" /><span>候选人</span></div>
-      </div>
-      <div className="preview-bubble">
-        <span>面试官 <i aria-hidden="true" /></span>
-        <p>订单状态变更后，你怎么保证数据库和缓存的一致性？</p>
-      </div>
-    </div>
   )
 }
 
@@ -82,21 +71,24 @@ function InterviewTile({ entry, progress }: { entry: InterviewCard; progress: Pr
   const interactive = progressFor(progress, 'user', entry.id)
   const observer = progressFor(progress, 'auto', entry.id)
   return (
-    <a className="interview-card" href={`#/interview/${entry.id}`}>
+    <article className="interview-card">
       <div className="card-top">
         <span className={`company-mark tone-${entry.color}`} aria-hidden="true">{entry.short}</span>
         <span className={`difficulty ${entry.difficulty}`}>{difficultyLabels[entry.difficulty]}</span>
       </div>
       <p className="card-company">{entry.company}{entry.group === 'ai' ? '' : ` · ${entry.role}`}</p>
-      <h3>{entry.title}</h3>
+      <h3 id={`card-${entry.id}`}>{entry.title}</h3>
       <p className="card-distribution">{entry.roundCount} 轮 <span>·</span> {entry.questionCount} 题 <span>·</span>
-        <strong title="按 1× 旁观估算">{formatWatchingTime(entry.estimatedSeconds)}</strong></p>
+        <strong title="按 1× 旁观估算">模拟{formatWatchingTime(entry.estimatedSeconds)}</strong></p>
+      <div className="card-actions">
+        <a className="button primary" href={`#/read/${entry.id}`} aria-describedby={`card-${entry.id}`}>阅读文档 <span aria-hidden="true">↗</span></a>
+        <a className="button outline" href={`#/interview/${entry.id}`} aria-describedby={`card-${entry.id}`}>模拟面试</a>
+      </div>
       <div className="card-footer">
         <span>已参与 {interactive.done.length}/{entry.questionCount}</span>
         <span>{observer.fullyObserved.length === entry.questionCount ? '✓ 已观看' : `已旁观 ${observer.done.length}/${entry.questionCount}`}</span>
-        <span className="card-arrow" aria-hidden="true">↗</span>
       </div>
-    </a>
+    </article>
   )
 }
 
@@ -120,21 +112,20 @@ function Home({ progress }: { progress: Progress }) {
     <main className="home" id="main-content">
       <section className="hero wrap">
         <div className="hero-copy">
-          <div className="hero-label"><span />技术面试模拟器</div>
-          <h1>现在<br />进入<span>面试现场</span><b>。</b></h1>
-          <p>从项目深挖到系统设计，跟着面试官的追问走一遍。可以全程旁观，也可以随时接过候选人的话筒。</p>
+          <h1>技术面试<br /><span>逐题读懂</span><b>。</b></h1>
+          <p>Java 后端与 AI 应用后端的面试题、解题思路和追问。用分步动画看懂关键技术，想练习时也可以进入模拟面试。</p>
           <button className="button primary hero-action" type="button" onClick={() => {
             const title = document.getElementById('catalog-title')
             title?.focus({ preventScroll: true })
             title?.scrollIntoView({ behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' })
-          }}>浏览模拟面试 <span aria-hidden="true">↓</span></button>
+          }}>浏览阅读文档 <span aria-hidden="true">↓</span></button>
         </div>
-        <PreviewStage />
+        <TechnicalAnimation steps={readingDemos.orders} title="动画示例 · 订单缓存一致性" preview />
       </section>
       <section className="catalog wrap" aria-labelledby="catalog-title">
         <div className="catalog-heading">
           <h2 id="catalog-title" tabIndex={-1}>选择一场面试</h2>
-          <span className="catalog-count">{catalog.length} 场模拟</span>
+          <span className="catalog-count">{catalog.length} 场 · 每场可读</span>
         </div>
         <div className="catalog-toolbar">
           <div className="track-tabs" aria-label="方向">
@@ -167,20 +158,14 @@ function Home({ progress }: { progress: Progress }) {
   )
 }
 
-function InterviewRoute({ card, progress, settings, mutateProgress, audioSettingsOpen }: {
+function InterviewLoader({ card, reading, children }: {
   card: InterviewCard
-  progress: Progress
-  settings: Settings
-  mutateProgress: (apply: (current: Progress) => Progress) => void
-  audioSettingsOpen: boolean
+  reading: boolean
+  children: (data: Interview) => ReactNode
 }) {
   const [data, setData] = useState<Interview>()
   const [attempt, setAttempt] = useState(0)
   const [error, setError] = useState(false)
-  const [mode, setMode] = useState<Ownership>('user')
-  const [started, setStarted] = useState<{ entry: Ownership; at: number }>()
-  const record = useCallback((items: Completion[]) => mutateProgress((p) => recordCompletions(p, card.id, items)), [card.id, mutateProgress])
-
   useEffect(() => {
     let active = true
     loadInterview(card).then((found) => {
@@ -194,10 +179,24 @@ function InterviewRoute({ card, progress, settings, mutateProgress, audioSetting
   if (!data) {
     return <main className="wrap page-state" id="main-content">
       <a href="#/" className="back-link">← 返回场次</a>
-      <h1>{error ? '暂时无法加载面试' : '正在准备面试'}</h1>
+      <h1>{error ? '暂时无法加载' : reading ? '正在加载阅读文档' : '正在准备面试'}</h1>
       {error && <button type="button" className="button primary" onClick={() => { setError(false); setAttempt(attempt + 1) }}>重新加载</button>}
     </main>
   }
+  return children(data)
+}
+
+function InterviewRoute({ data, progress, settings, mutateProgress, audioSettingsOpen }: {
+  data: Interview
+  progress: Progress
+  settings: Settings
+  mutateProgress: (apply: (current: Progress) => Progress) => void
+  audioSettingsOpen: boolean
+}) {
+  const card = data
+  const [mode, setMode] = useState<Ownership>('user')
+  const [started, setStarted] = useState<{ entry: Ownership; at: number }>()
+  const record = useCallback((items: Completion[]) => mutateProgress((p) => recordCompletions(p, card.id, items)), [card.id, mutateProgress])
   if (started) return <Stage interview={data} entry={started.entry} startAt={started.at} settings={settings}
     progress={progress} onComplete={record} audioSettingsOpen={audioSettingsOpen}
     onMaster={(entry, id) => mutateProgress((p) => toggleMastered(p, entry, card.id, id))} />
@@ -239,6 +238,7 @@ function InterviewRoute({ card, progress, settings, mutateProgress, audioSetting
               {firstIncomplete > 0 ? `继续面试 · 第 ${firstIncomplete + 1} 题` : '开始面试'} <span aria-hidden="true">→</span>
             </button>
             {firstIncomplete > 0 && <button className="button outline" type="button" onClick={() => start(0)}>从头开始</button>}
+            <a className="button outline" href={`#/read/${card.id}`}>阅读文档</a>
           </div>
         </div>
       </div>
@@ -282,20 +282,27 @@ function App() {
         main?.setAttribute('tabindex', '-1')
         main?.focus()
       }}>跳到主要内容</a>
-      <Header settings={settings} onSettings={() => setAudioSettingsOpen(true)}
-        onMute={() => {
-          const next = { ...settings, source: settings.source === 'silent' ? lastSource : 'silent' } as Settings
-          if (next.source !== 'silent') unlockSpeech(next)
-          persistAudio(next)
-        }}
-        onSpeed={(speed) => persistAudio({ ...settings, speed })} />
       <HashRouter>{(path) => {
-        if (path === '/') return <Home progress={progress} />
-        const route = /^\/interview\/([a-z0-9-]+)\/?$/.exec(path)
-        const card = route ? catalog.find((item) => item.id === route[1]) : undefined
-        return card ? <InterviewRoute key={card.id} card={card} settings={settings} progress={progress}
-          mutateProgress={mutateProgress} audioSettingsOpen={audioSettingsOpen} />
-          : <main className="wrap page-state" id="main-content"><h1>找不到这场面试</h1><a className="button primary" href="#/">返回场次</a></main>
+        const route = interviewPath.exec(path)
+        const reading = route?.[1] === 'read'
+        const card = route && (reading || !route[3]) ? catalog.find((item) => item.id === route[2]) : undefined
+        return <>
+          <Header settings={settings} showAudio={Boolean(card && !reading)} onSettings={() => setAudioSettingsOpen(true)}
+            onMute={() => {
+              const next = { ...settings, source: settings.source === 'silent' ? lastSource : 'silent' } as Settings
+              if (next.source !== 'silent') unlockSpeech(next)
+              persistAudio(next)
+            }}
+            onSpeed={(speed) => persistAudio({ ...settings, speed })} />
+          {path === '/' ? <Home progress={progress} />
+            : card ? <InterviewLoader key={`${route?.[1]}/${card.id}`} card={card} reading={reading}>
+              {(interview) => reading
+                ? <ReadingView interview={interview} topicId={route?.[3]} />
+                : <InterviewRoute data={interview} settings={settings} progress={progress}
+                  mutateProgress={mutateProgress} audioSettingsOpen={audioSettingsOpen} />}
+            </InterviewLoader>
+            : <main className="wrap page-state" id="main-content"><h1>找不到这场面试</h1><a className="button primary" href="#/">返回场次</a></main>}
+        </>
       }}</HashRouter>
       <footer className="site-footer wrap"><a className="wordmark" href="#/">面试现场</a><span>Java 后端与 AI 应用技术面试</span></footer>
       {audioSettingsOpen && <AudioSettings settings={settings} onClose={() => setAudioSettingsOpen(false)}

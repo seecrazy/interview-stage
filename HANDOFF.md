@@ -1,31 +1,50 @@
-# 交接
-
-本仓库的开发分支为 `main`。本次交付通过本地 Git 提交，远端推送与 Pages 设置由仓库所有者操作。
+# 维护交接
 
 ## 代码入口
 
 | 文件 | 用途 |
 | --- | --- |
-| `src/main.tsx` | 首页、准备页、Hash 路由和持久化设置 |
-| `src/Stage.tsx`、`src/styles.css` | 双角色舞台、答题表单、动画、复盘和对话记录 |
-| `src/session.ts` | 纯状态机，阶段编号、发言所有权、倒计时与完成判定 |
-| `src/playback-clock.ts` | 支持暂停的会话时钟，统一控制推进、字幕和语音超时 |
-| `src/speech.ts`、`src/local-tts.mjs` | 音频播放器、设备语音、Gradio 传输、降级与超时 |
-| `scripts/record-audio.mjs` | 去重语音计划的合成、压缩、断点续跑和时长测量 |
-| `src/storage.ts` | 两套 localStorage 进度和掌握标记 |
-| `scripts/questions.mjs`、`scripts/case-work.mjs`、`scripts/generate.mjs` | 核心题、深挖案例、场次编排和分块生成 |
-| `src/data/dialogue.mjs`、`src/data/chunk.mjs` | 实际台词、观看时长估算、场次分块还原 |
-| `scripts/app.test.mjs` | 内容、状态机、进度和语音回归 |
-| `.github/workflows/deploy.yml` | Node 20 测试、构建和 Pages 官方部署 |
+| [src/main.tsx](src/main.tsx) | 场次目录、Hash 路由、场次加载、模拟准备与音频设置 |
+| [src/ReadingView.tsx](src/ReadingView.tsx)、[src/reading.css](src/reading.css) | 阅读页、题目直达、响应式目录与打印样式 |
+| [src/TechnicalAnimation.tsx](src/TechnicalAnimation.tsx)、[src/data/reading-demos.mjs](src/data/reading-demos.mjs) | 动画播放控件与按题目 ID 编写的分步内容 |
+| [scripts/questions.mjs](scripts/questions.mjs)、[scripts/case-work.mjs](scripts/case-work.mjs)、[scripts/generate.mjs](scripts/generate.mjs) | 核心题、场景案例、面试编排和分块生成 |
+| [src/data/index.ts](src/data/index.ts)、[src/data/chunk.mjs](src/data/chunk.mjs) | 场次数据类型、目录、分块加载和还原 |
+| [src/Stage.tsx](src/Stage.tsx)、[src/session.ts](src/session.ts)、[src/playback-clock.ts](src/playback-clock.ts) | 模拟舞台、会话状态机、阶段推进和可暂停时钟 |
+| [src/speech.ts](src/speech.ts)、[src/local-tts.mjs](src/local-tts.mjs)、[src/data/dialogue.mjs](src/data/dialogue.mjs) | 音轨与设备语音播放、Gradio 传输、台词和预计观看时长 |
+| [src/storage.ts](src/storage.ts) | 亲答进度、旁观进度和掌握标记 |
+| [scripts/record-audio.mjs](scripts/record-audio.mjs)、[src/data/recording-durations.json](src/data/recording-durations.json) | 音频合成、断点续跑和实测时长索引 |
+| [scripts/app.test.mjs](scripts/app.test.mjs)、[deploy.yml](.github/workflows/deploy.yml) | 项目回归测试和 Pages 工作流 |
 
-## 接续维护
+## 题库与动画维护
 
-题库在 `dev`、`test` 和 `build` 前生成。修改核心题与编排脚本后，运行 `npm test` 核验场次、同场题目 ID、追问和答复。每场按 1× 单独校验纯台词超过 40 分钟。已发布的场次 ID 与题目 ID 会被进度引用，调整题序时应保留这些 ID。
+1. 修改核心题或案例源。调整题序时保留已发布的场次 ID 和题目 ID，它们同时用于深链接、动画查找和进度记录。
+2. 新增技术题时，在 `src/data/reading-demos.mjs` 用相同题目 ID 添加三步演示。每步包含短标题、示例数据或状态、因果解释。具体数值可以用作示例，流程应与正文章节中的约束一致。
+3. 运行 `npm test`。它会重建生成数据，校验场次编排、同场题目 ID 唯一、追问完整性、动画覆盖和纯台词时长。`dev` 和 `build` 也会生成数据，生成产物位于 `src/data/generated/`。
+4. 在阅读版打开修改的场次，检查主答案、追问和对应动画，再刷新 `#/read/<interview-id>/<question-id>` 验证目录跳转后的链接。修改了模拟发言时，按下节补录音频。
 
-当前采用原生 Hash API 实现路由，舞台转场使用 CSS。开发时 npm 网络不可用，现有缓存仅覆盖 React、Vite 和 TypeScript 等基础依赖。两处的行为分别由 `main.tsx` 和 `Stage.tsx` 接管。
+## 语音维护
 
-Gradio 接口元数据在 `/gradio_api/info`，合成使用 `/gradio_api/call/generate_audio`，生成过程可回传多个 Windows 文件路径，结束事件通常重复末段。适配器按到达顺序拼接全部 WAV。当服务返回的链接带反向代理前缀时，适配器从已配置的 API 路径派生文件下载地址，并编码文件路径。更换 Gradio 服务时确认合成参数顺序和音色。自定义直出服务可配置 GET/POST、字段与附加参数。
+### 预合成语音
 
-仓库已携带覆盖全部 104 场的预合成音轨。编辑剧本后，只需合成新增及变更的台词。批量合成依赖 Node.js、带 `libmp3lame` 的 FFmpeg、FFprobe 以及可访问的局域网 Gradio 服务。按 [README](README.md#预合成语音) 设置 `INTERVIEW_TTS_ENDPOINT`，运行 `npm run record:audio`，然后用 `npm run record:audio -- --check` 核对覆盖率。应用构建从文件实际存在情况建立索引，并读取 `src/data/recording-durations.json` 校准估时。更换默认预训练音色或合成参数时同步调整 `scripts/generate.mjs` 的版本标识，避免复用旧音频。
+仓库已有 580 段去重后的剧本音频和 1 段试听。修改题库使发言文本发生变化时，增量合成缺失音频即可。合成使用 Node.js、带 `libmp3lame` 的 FFmpeg、FFprobe 和可访问的 Gradio 服务。
 
-Pages 的远端部署验证需要拥有者推送后查看 Actions 运行记录，并在部署地址打开首页、刷新面试详情深链接和检查旁观进度。参见 [README](README.md)。
+```bash
+INTERVIEW_TTS_ENDPOINT=http://localhost:7860/gradio_api/call/generate_audio npm run record:audio
+npm run record:audio -- --check
+```
+
+示例地址按实际服务替换。可用 `INTERVIEW_TTS_JOBS` 设置 1–4 个并发任务，默认 2。脚本跳过已有 MP3，成功后用 FFprobe 更新实测时长。将新增 MP3 和 `src/data/recording-durations.json` 与题库改动一起提交。`--check` 根据生成计划检查文件和时长记录。更换预训练音色或合成契约时，同步更新 `scripts/generate.mjs` 中录音哈希的版本标识，以便重新生成对应音轨。
+
+Gradio 的接口元数据位于 `/gradio_api/info`，合成接口为 `/gradio_api/call/generate_audio`。适配器按顺序读取分段路径、拼接 WAV，并去掉结束事件重复返回的末段。服务经反向代理时，文件下载使用配置中已连通的 API 路径派生地址。更换服务时确认参数顺序以及面试官「中文男」、候选人「中文女」两种音色。
+
+### 局域网实时音源
+
+在模拟页面的「语音设置」选择「本地 TTS」，填写服务地址并试听。自定义直出服务可选 GET 或 POST，支持自定义文本字段和附加 JSON 参数。服务端需允许站点来源通过 CORS，浏览器请求局域网资源时按提示授予访问权限。 [Chrome 局域网访问说明](https://developer.chrome.com/docs/modern-web-guidance/guides/security/local-network-access)
+
+## 发布与验收
+
+在 `main` 推送后查看 **Deploy GitHub Pages** 运行记录，也可在 Actions 中手动触发。首次启用见[部署步骤](README.md#开发与部署)。发布后可用下面的入口核验实际站点路径和深链接。
+
+- 打开场次目录，进入任一阅读版，刷新题目链接并播放动画。
+- 打开模拟准备页并试听，确认站点内 MP3 可播放。检查暂停、继续以及浏览器内记录的旁观进度。
+- 部署地址上的局域网 TTS 走单独验收，检查浏览器权限、CORS 和真实服务的试听结果。
