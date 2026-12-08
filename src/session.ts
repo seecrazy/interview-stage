@@ -1,5 +1,5 @@
 import type { FollowUp, Interview, Ownership, Question, Role, Round } from './data'
-import { candidateReply } from './data/dialogue.mjs'
+import { candidateReply, interviewerQuestion } from './data/dialogue.mjs'
 
 export type Phase = 'intro' | 'asking' | 'thinking' | 'waiting' | 'auto-answer' | 'user-answer' | 'nodding' | 'finished'
 export type Item = { round: Round; question: Question; roundIndex: number }
@@ -63,7 +63,7 @@ function speak(session: Session, next: Phase, role: Role, text: string): Session
 function ask(session: Session) {
   const thinkingTime = session.items[session.index].question.thinkingTime
   const timeLeft = Math.round(thinkingTime * (session.step === 0 ? 1 : 0.6)) * 1000
-  return speak({ ...session, timeLeft, waitingLeft: 30_000 }, 'asking', 'interviewer', currentTurn(session).question)
+  return speak({ ...session, timeLeft, waitingLeft: 30_000 }, 'asking', 'interviewer', interviewerQuestion(currentTurn(session)))
 }
 
 function autoAnswer(session: Session) {

@@ -1,6 +1,23 @@
+/** @param {{ question: string, interviewerPrompt?: string }} turn */
+export function interviewerQuestion(turn) {
+  return turn.interviewerPrompt ?? turn.question
+}
+
 /** @param {{ candidateAutoReply?: string, referenceAnswer: string }} turn */
 export function candidateReply(turn) {
   return turn.candidateAutoReply ?? turn.referenceAnswer.match(/^[^。！？\n]+[。！？]?/)?.[0] ?? turn.referenceAnswer
+}
+
+/** @param {string} answer */
+export function answerParagraphs(answer) {
+  const sentences = answer.split(/(?<=[。！？])(?=[\p{Script=Han}A-Z0-9])/u)
+  const paragraphs = []
+  for (const sentence of sentences) {
+    const previous = paragraphs.at(-1)
+    if (previous && previous.length < 85) paragraphs[paragraphs.length - 1] += sentence
+    else paragraphs.push(sentence)
+  }
+  return paragraphs
 }
 
 export const recordingSample = '你好，欢迎来到面试现场。'
@@ -35,7 +52,10 @@ export function spokenLineMs(text, rate) {
 }
 
 /**
- * @param {{ questions: Array<{question: string, referenceAnswer: string, candidateAutoReply?: string, followUps: Array<{question: string, referenceAnswer: string, candidateAutoReply?: string}>}> }[]} rounds
+ * @typedef {{ question: string, referenceAnswer: string, interviewerPrompt?: string, candidateAutoReply?: string }} Exchange
+ */
+/**
+ * @param {{ questions: Array<Exchange & { followUps: Exchange[] }> }[]} rounds
  * @param {(role: 'interviewer' | 'candidate', text: string) => number | undefined} [recordingDuration]
  */
 export function viewingTimeSeconds(rounds, recordingDuration) {
@@ -49,7 +69,7 @@ export function viewingTimeSeconds(rounds, recordingDuration) {
     for (const question of round.questions) {
       const exchanges = [question, ...question.followUps]
       for (const [index, exchange] of exchanges.entries()) {
-        time += lineMs('interviewer', exchange.question)
+        time += lineMs('interviewer', interviewerQuestion(exchange))
         time += lineMs('candidate', candidateReply(exchange))
         time += nextTurnPauseMs(index < exchanges.length - 1)
       }

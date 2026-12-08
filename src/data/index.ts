@@ -10,6 +10,7 @@ export type Role = 'interviewer' | 'candidate'
 export type FollowUp = {
   question: string
   referenceAnswer: string
+  interviewerPrompt?: string
   candidateAutoReply?: string
 }
 

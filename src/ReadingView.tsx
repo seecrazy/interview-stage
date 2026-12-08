@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { type FollowUp, type Interview, type InterviewCard } from './data'
+import { answerParagraphs, candidateReply, interviewerQuestion } from './data/dialogue.mjs'
 import topics from './data/generated/reading-topics.json'
 import { readingCases, readingFollowUps, type ReadingCase } from './data/reading-cases.mjs'
 import { readingCopy } from './data/reading-copy.mjs'
@@ -12,17 +13,6 @@ import { sceneReading } from './data/scene-reading.mjs'
 import { TechnicalAnimation } from './TechnicalAnimation'
 
 export const topicLabels = new Map(topics.map(({ id, topic }) => [id, topic]))
-
-function answerParagraphs(answer: string) {
-  const sentences = answer.split(/(?<=。)(?=[\p{Script=Han}A-Z0-9])/u)
-  const paragraphs: string[] = []
-  for (const sentence of sentences) {
-    const previous = paragraphs.at(-1)
-    if (previous && previous.length < 85) paragraphs[paragraphs.length - 1] += sentence
-    else paragraphs.push(sentence)
-  }
-  return paragraphs
-}
 
 function CaseWalkthrough({ id, walkthrough }: { id: string; walkthrough: ReadingCase }) {
   const headingId = `evidence-${id}`
@@ -92,11 +82,11 @@ function TopicAnswer({ id, followUps, sharedTopics = [], interview }: {
           <ol>
             {followUps.map((turn) => {
               const expanded = expandedFollowUp?.question === turn.question ? expandedFollowUp : undefined
-              const [followUp, practice] = followUpNotes[turn.question]
+              const [, practice] = followUpNotes[turn.question]
               const validation = turn.question === scaleQuestion ? scaleExamples[id] : practice
               return <li key={JSON.stringify([turn.question, turn.referenceAnswer])}>
-                <h2>{followUp}</h2>
-                {(expanded?.answer ?? answerParagraphs(turn.referenceAnswer)).map((paragraph, index) => <p key={index}>{paragraph}</p>)}
+                <h2>{interviewerQuestion(turn)}</h2>
+                {(expanded?.answer ?? answerParagraphs(candidateReply(turn))).map((paragraph, index) => <p key={index}>{paragraph}</p>)}
                 <p className="reading-validation">{validation}</p>
                 {expanded && <p><a className="reading-case-link" href={`#/topics/${expanded.caseId}`}>用一条错答逐步练习 →</a></p>}
               </li>

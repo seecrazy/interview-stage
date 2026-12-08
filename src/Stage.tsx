@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useReducer, useRef, useState, type CSSProperties } from 'react'
 import interviewerImage from './assets/interviewer.jpg'
-import { nextTurnPauseMs, roundBriefingMs, speechRate, spokenLineMs } from './data/dialogue.mjs'
+import { answerParagraphs, candidateReply, interviewerQuestion, nextTurnPauseMs, roundBriefingMs, speechRate, spokenLineMs } from './data/dialogue.mjs'
 import candidateImage from './assets/candidate.jpg'
 import { questionLabels, recordingUrl, type Interview, type Ownership, type Role } from './data'
 import { sourceLabels } from './AudioSettings'
@@ -368,10 +368,11 @@ export function Stage({
               {reviewOpen ? (
                 <details className="reference">
                   <summary>参考答案</summary>
-                  <strong>{reviewed.topic}</strong>
-                  <p>{reviewed.referenceAnswer}</p>
+                  <strong>{interviewerQuestion(reviewed)}</strong>
+                  {answerParagraphs(candidateReply(reviewed)).map(paragraph => <p key={paragraph}>{paragraph}</p>)}
                   {reviewed.followUps.map((follow, i) => <div key={follow.question}>
-                    <strong>追问 {i + 1} · {follow.question}</strong><p>{follow.referenceAnswer}</p>
+                    <strong>追问 {i + 1} · {interviewerQuestion(follow)}</strong>
+                    {answerParagraphs(candidateReply(follow)).map(paragraph => <p key={paragraph}>{paragraph}</p>)}
                   </div>)}
                 </details>
               ) : <p className="hint review-hint">完成本题后可查看参考答案。</p>}
@@ -382,7 +383,7 @@ export function Stage({
           )}
         </aside>
       </div>
-      {isAnswering && <span className="sr-only" role="status">{phase === 'waiting' ? '答题时间已到，进入 30 秒宽限。' : turn.question}</span>}
+      {isAnswering && <span className="sr-only" role="status">{phase === 'waiting' ? '答题时间已到，进入 30 秒宽限。' : interviewerQuestion(turn)}</span>}
     </main>
   )
 }

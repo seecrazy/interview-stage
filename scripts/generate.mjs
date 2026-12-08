@@ -1,9 +1,12 @@
 import { mkdir, readFile, readdir, writeFile } from 'node:fs/promises'
 import { createHash } from 'node:crypto'
-import { candidateReply, recordingSample, viewingTimeSeconds } from '../src/data/dialogue.mjs'
+import { candidateReply, interviewerQuestion, recordingSample, viewingTimeSeconds } from '../src/data/dialogue.mjs'
+import { followUpNotes, scaleQuestion } from '../src/data/reading-followups.mjs'
 import { aiCases, closingCase, companyCases, experimentCase, javaCases, ownershipCase, sharedCases } from './case-work.mjs'
 import { aiCore, aiProjects, javaCore, javaProjects } from './questions.mjs'
 import { planInterview } from './interview-editorial.mjs'
+import { spokenFollowUpReplies, spokenScale } from './spoken-followups.mjs'
+import { spokenMain } from './spoken-main.mjs'
 
 const audioFolder = new URL('../public/audio/', import.meta.url)
 const sourceDurations = new URL('../src/data/recording-durations.json', import.meta.url)
@@ -87,38 +90,42 @@ function pick(items, index) {
   return items[index % items.length]
 }
 
+function withSpokenFollowUp(topicId, { question, referenceAnswer }) {
+  const [interviewerPrompt, candidateAutoReply] = question === scaleQuestion
+    ? spokenScale[topicId] ?? []
+    : [followUpNotes[question]?.[0], spokenFollowUpReplies[question]]
+  if (!interviewerPrompt || !candidateAutoReply) throw new Error(`Missing spoken follow-up for ${topicId}: ${question}`)
+  return { question, referenceAnswer, interviewerPrompt, candidateAutoReply }
+}
+
 function makeQuestion(source, group, seq, thinkingTime) {
   const extraThinking = { coding: 90, 'system-design': 65, 'project-deep-dive': 25 }[source.type] ?? 0
   const answerTime = thinkingTime + extraThinking
-  if (source.followUps) {
-    return {
-      id: source.id, seq, type: source.type, topic: source.topic, question: source.question,
-      thinkingTime: answerTime, referenceAnswer: source.referenceAnswer, candidateAutoReply: source.candidateAutoReply,
-      followUps: source.followUps,
-    }
+  const spoken = spokenMain[source.id]
+  if (!spoken?.every(Boolean)) throw new Error(`Missing spoken main exchange for ${source.id}`)
+  const [interviewerPrompt, candidateAutoReply] = spoken
+  let followUps = source.followUps
+  if (!followUps) {
+    const first = [source.followUp, source.followUpAnswer]
+    const policy = lenses[group.id]
+    const companyChain = source.id === 'orders' && redisChains[group.id]
+    const extra = source.type === 'project-deep-dive' ? policy
+      : source.type === 'coding' ? [[scaleQuestion, complexityAnswers[source.id]]]
+        : source.type === 'system-design' ? [policy[1]] : []
+    followUps = (companyChain || [first, ...extra]).map(([question, referenceAnswer]) => ({ question, referenceAnswer }))
   }
-  const first = [source.followUp, source.followUpAnswer]
-  const policy = lenses[group.id]
-  const companyChain = source.id === 'orders' && redisChains[group.id]
-  const followUps = companyChain || [first]
-  const extra = companyChain ? [] : source.type === 'project-deep-dive'
-    ? policy
-    : source.type === 'coding'
-      ? [['时间复杂度？数据量放大 10 倍哪里先撑不住？', complexityAnswers[source.id]]]
-      : source.type === 'system-design' ? [policy[1]] : []
   return {
     id: source.id,
     seq,
     type: source.type,
     topic: source.topic,
-    question: source.prompt,
-    ...(source.type === 'project-deep-dive' ? { projectBackground: source.prompt.split('。')[0] + '。' } : {}),
+    question: source.question ?? source.prompt,
+    ...(source.prompt && source.type === 'project-deep-dive' ? { projectBackground: source.prompt.split('。')[0] + '。' } : {}),
     thinkingTime: answerTime,
-    referenceAnswer: source.summary + source.detail,
-    candidateAutoReply: source.summary + source.detail,
-    followUps: [...followUps, ...extra].map(([question, referenceAnswer]) => ({
-      question, referenceAnswer, candidateAutoReply: referenceAnswer,
-    })),
+    referenceAnswer: source.referenceAnswer ?? source.summary + source.detail,
+    interviewerPrompt,
+    candidateAutoReply,
+    followUps: followUps.map(turn => withSpokenFollowUp(source.id, turn)),
   }
 }
 
@@ -251,11 +258,11 @@ for (const group of groups) {
           topic = { id: question.id, topic: question.topic, followUps: new Map() }
           readingTopics.set(question.id, topic)
         }
-        for (const { question: prompt, referenceAnswer } of question.followUps) {
-          topic.followUps.set(JSON.stringify([prompt, referenceAnswer]), { question: prompt, referenceAnswer })
+        for (const followUp of question.followUps) {
+          topic.followUps.set(JSON.stringify([followUp.question, followUp.referenceAnswer]), followUp)
         }
         for (const turn of [question, ...question.followUps]) {
-          record('interviewer', turn.question)
+          record('interviewer', interviewerQuestion(turn))
           record('candidate', candidateReply(turn))
         }
       }

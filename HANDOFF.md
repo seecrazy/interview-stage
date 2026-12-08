@@ -13,6 +13,7 @@
 | [src/data/reading-depth.mjs](src/data/reading-depth.mjs)、[src/data/reading-followups.mjs](src/data/reading-followups.mjs) | 主问结论、代码与验证方法，以及全部追问的阅读版问法和验证细节 |
 | [src/TechnicalAnimation.tsx](src/TechnicalAnimation.tsx)、[src/data/reading-demos.mjs](src/data/reading-demos.mjs) | 动画播放控件与按题目 ID 编写的分步内容 |
 | [scripts/questions.mjs](scripts/questions.mjs)、[scripts/case-work.mjs](scripts/case-work.mjs)、[scripts/generate.mjs](scripts/generate.mjs) | 核心题、场景案例、面试编排和分块生成 |
+| [scripts/spoken-main.mjs](scripts/spoken-main.mjs)、[scripts/spoken-followups.mjs](scripts/spoken-followups.mjs) | 模拟面试主问的台词与追问答法，追问的问法也用于阅读题解 |
 | [src/data/index.ts](src/data/index.ts)、[src/data/chunk.mjs](src/data/chunk.mjs) | 场次数据类型、目录、分块加载和还原 |
 | [src/Stage.tsx](src/Stage.tsx)、[src/session.ts](src/session.ts)、[src/playback-clock.ts](src/playback-clock.ts) | 模拟舞台、会话状态机、阶段推进和可暂停时钟 |
 | [src/speech.ts](src/speech.ts)、[src/local-tts.mjs](src/local-tts.mjs)、[src/data/dialogue.mjs](src/data/dialogue.mjs) | 音轨与设备语音播放、Gradio 传输、台词和预计观看时长 |
@@ -23,7 +24,7 @@
 ## 题库与动画维护
 
 1. 修改核心题或案例源。调整题序时保留已发布的场次 ID 和题目 ID，它们同时用于深链接、动画查找和进度记录。
-2. 按前置知识把题目加入 `scripts/interview-editorial.mjs` 的对应章节。在 `src/data/reading-copy.mjs` 编写问题与机制说明，在 `reading-depth.mjs` 给出直接结论、验证方法和适用时的代码。新增或修改追问时同步维护 `reading-followups.mjs` 的映射与实验。
+2. 按前置知识把题目加入 `scripts/interview-editorial.mjs` 的对应章节。主问在 `spoken-main.mjs` 编写面试台词，在 `reading-copy.mjs` 和 `reading-depth.mjs` 编写阅读题解。新增或修改追问时，在 `reading-followups.mjs` 补问法和验证方法，在 `spoken-followups.mjs` 补回答。先讲判断，再讲做法和验证。需要用术语时，在上下文里讲清它指什么。
 3. 新增技术题时，在 `src/data/reading-demos.mjs` 用相同题目 ID 添加三步演示。每步包含短标题、示例数据或状态、因果解释。具体数值可以用作示例，流程应与正文章节中的约束一致。
 4. 运行 `npm test`。它会重建生成数据，校验章节先后、同场题目 ID 唯一、追问完整性、正文与动画覆盖和纯台词时长。`dev` 和 `build` 也会生成数据，生成产物位于 `src/data/generated/`。
 5. 新增场次按稳定 ID 添写标题与 `scene-reading.mjs` 的案例，并在 `scene-engineering.mjs` 给出落地步骤和一个会使错误实现失败的输入。通用知识从相关题解引用。检查场次、题单、旧题目链接、库内追问和动画。修改了模拟发言时，按下节补录音频。
@@ -34,7 +35,7 @@
 
 ### 预合成语音
 
-仓库已有 580 段去重后的剧本音频和 1 段试听。修改题库使发言文本发生变化时，增量合成缺失音频即可。合成使用 Node.js、带 `libmp3lame` 的 FFmpeg、FFprobe 和可访问的 Gradio 服务。
+站点只按实际发言内容加载预录音轨。新版口语台词在预录完成前使用设备中文语音或字幕。补录使用 Node.js、带 `libmp3lame` 的 FFmpeg、FFprobe 和可访问的 Gradio 服务。
 
 ```bash
 INTERVIEW_TTS_ENDPOINT=http://localhost:7860/gradio_api/call/generate_audio npm run record:audio

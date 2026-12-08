@@ -11,7 +11,7 @@ import { followUpNotes, scaleExamples, scaleQuestion } from '../src/data/reading
 import { sceneReading } from '../src/data/scene-reading.mjs'
 import { sceneEngineering } from '../src/data/scene-engineering.mjs'
 import { sceneExperiments } from '../src/data/scene-experiments.mjs'
-import { candidateReply, nextTurnPauseMs, recordingSample, roundBriefingMs, spokenLineMs, speechRate, viewingTimeSeconds } from '../src/data/dialogue.mjs'
+import { candidateReply, interviewerQuestion, nextTurnPauseMs, recordingSample, roundBriefingMs, spokenLineMs, speechRate, viewingTimeSeconds } from '../src/data/dialogue.mjs'
 
 const project = new URL('../', import.meta.url)
 async function json(name) {
@@ -216,7 +216,7 @@ test('every interview exceeds 40 minutes of spoken content alone at normal speed
       assert.equal(questions.at(-1).type, 'closing')
       assert(questions.filter((question) => question.followUps.length >= 4).length >= 14)
       const spokenMs = questions.flatMap((question) => [question, ...question.followUps]).reduce(
-        (time, turn) => time + spokenLineMs(turn.question, speechRate('interviewer', 1))
+        (time, turn) => time + spokenLineMs(interviewerQuestion(turn), speechRate('interviewer', 1))
           + spokenLineMs(candidateReply(turn), speechRate('candidate', 1)), 0,
       )
       assert(spokenMs > 40 * 60_000, `${interview.id}: ${spokenMs} spoken ms`)
@@ -331,7 +331,10 @@ test('the recording plan covers the exact dialogue used at runtime and indexes o
       for (const round of scene.rounds) {
         for (const question of round.questions) {
           for (const turn of [question, ...question.followUps]) {
-            expected.add(JSON.stringify(['interviewer', turn.question]))
+            assert(turn.interviewerPrompt?.trim() && turn.candidateAutoReply?.trim(), turn.question)
+            assert.notEqual(interviewerQuestion(turn), turn.question)
+            assert.notEqual(candidateReply(turn), turn.referenceAnswer)
+            expected.add(JSON.stringify(['interviewer', interviewerQuestion(turn)]))
             expected.add(JSON.stringify(['candidate', candidateReply(turn)]))
           }
         }
@@ -469,7 +472,7 @@ test('deadline transitions to a fixed grace period and keeps the next turn in pa
   state = dispatch(state, 'advance')
   assert.equal(state.phase, 'asking')
   assert.equal(state.step, 1)
-  assert.equal(state.line.text, currentTurn(state).question)
+  assert.equal(state.line.text, interviewerQuestion(currentTurn(state)))
   assert.equal(dispatch(state, 'advance').phase, 'thinking')
 })
 
