@@ -35,14 +35,25 @@
 
 ### 预合成语音
 
-站点只按实际发言内容加载预录音轨。新版口语台词在预录完成前使用设备中文语音或字幕。补录使用 Node.js、带 `libmp3lame` 的 FFmpeg、FFprobe 和可访问的 Gradio 服务。
+站点只按实际发言内容加载预录音轨。台词缺少预录时，使用设备中文语音或字幕。录音工具使用 Node.js 和 FFprobe。
+
+如果本机的 `edge-tts` 已能联网合成，可以从项目目录批量录制并校验。
+
+```bash
+npm run record:audio -- --edge
+npm run record:audio -- --edge --check
+```
+
+Edge 录音默认一个并发，面试官用 `zh-CN-YunxiNeural`，候选人用 `zh-CN-XiaoxiaoNeural`。收到完整 MP3 后才保存到音频目录。任务中断后重新运行同一条命令就会跳过已录好的台词。站点优先使用与当前台词匹配的 Edge 音轨，其次使用已有的 Gradio 音轨。
+
+用 Gradio 生成时需要带 `libmp3lame` 的 FFmpeg。
 
 ```bash
 INTERVIEW_TTS_ENDPOINT=http://localhost:7860/gradio_api/call/generate_audio npm run record:audio
 npm run record:audio -- --check
 ```
 
-示例地址按实际服务替换。可用 `INTERVIEW_TTS_JOBS` 设置 1–4 个并发任务，默认 2。脚本跳过已有 MP3，成功后用 FFprobe 更新实测时长。将新增 MP3 和 `src/data/recording-durations.json` 与题库改动一起提交。`--check` 根据生成计划检查文件和时长记录。更换预训练音色或合成契约时，同步更新 `scripts/generate.mjs` 中录音哈希的版本标识，以便重新生成对应音轨。
+示例地址按实际服务替换。Gradio 默认两个并发。两种合成方式都可以通过 `INTERVIEW_TTS_JOBS` 设置 1–4 个并发任务。合成后将新增 MP3 和 `src/data/recording-durations.json` 一起提交。`--check` 根据生成计划检查文件和实测时长，加 `--edge` 会要求每条都有 Edge 音轨。更换音色或合成契约时，在 `scripts/recording-ids.mjs` 更新对应的配置。
 
 Gradio 的接口元数据位于 `/gradio_api/info`，合成接口为 `/gradio_api/call/generate_audio`。适配器按顺序读取分段路径、拼接 WAV，并去掉结束事件重复返回的末段。服务经反向代理时，文件下载使用配置中已连通的 API 路径派生地址。更换服务时确认参数顺序以及面试官「中文男」、候选人「中文女」两种音色。
 

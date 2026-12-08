@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { readFile } from 'node:fs/promises'
+import { readFile, readdir } from 'node:fs/promises'
 import { mock, test } from 'node:test'
 import ts from 'typescript'
 import { unpackInterview } from '../src/data/chunk.mjs'
@@ -12,6 +12,7 @@ import { sceneReading } from '../src/data/scene-reading.mjs'
 import { sceneEngineering } from '../src/data/scene-engineering.mjs'
 import { sceneExperiments } from '../src/data/scene-experiments.mjs'
 import { candidateReply, interviewerQuestion, nextTurnPauseMs, recordingSample, roundBriefingMs, spokenLineMs, speechRate, viewingTimeSeconds } from '../src/data/dialogue.mjs'
+import { availableRecordingId } from './recording-ids.mjs'
 
 const project = new URL('../', import.meta.url)
 async function json(name) {
@@ -321,9 +322,9 @@ test('watch time accounts for long recordings and keeps the transcript reading m
 test('the recording plan covers the exact dialogue used at runtime and indexes only available clips', async () => {
   const plan = await json('recording-plan')
   const index = await json('recording-index')
-  const lookup = new Map(plan.map(({ id, role, text }) => [JSON.stringify([role, text]), id]))
+  const lookup = new Map(plan.map((line) => [JSON.stringify([line.role, line.text]), line]))
   assert.equal(lookup.size, plan.length)
-  assert.equal(new Set(lookup.values()).size, plan.length)
+  assert.equal(new Set(plan.flatMap(({ id, edgeId }) => [id, edgeId])).size, 2 * plan.length)
   const expected = new Set([JSON.stringify(['interviewer', recordingSample])])
   const groups = new Set((await json('catalog')).map((entry) => entry.group))
   for (const group of groups) {
@@ -342,13 +343,19 @@ test('the recording plan covers the exact dialogue used at runtime and indexes o
     }
   }
   assert.deepEqual(new Set(lookup.keys()), expected)
-  for (const [role, audio] of Object.entries(index)) {
-    for (const [text, id] of Object.entries(audio)) {
-      assert.equal(id, lookup.get(JSON.stringify([role, text])))
-      const file = await readFile(new URL(`public/audio/${id}.mp3`, project))
-      assert(file.length > 0)
-    }
+  const files = new Set(await readdir(new URL('public/audio/', project)).catch((error) => {
+    if (error.code !== 'ENOENT') throw error
+    return []
+  }))
+  const expectedIndex = { interviewer: {}, candidate: {} }
+  for (const line of plan) {
+    const id = availableRecordingId(line, files)
+    if (!id) continue
+    expectedIndex[line.role][line.text] = id
+    const file = await readFile(new URL(`public/audio/${id}.mp3`, project))
+    assert(file.length > 0)
   }
+  assert.deepEqual(index, expectedIndex)
 })
 
 test('pausing freezes the playback clock and preserves pending timer delays', (t) => {

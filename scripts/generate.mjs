@@ -1,10 +1,10 @@
 import { mkdir, readFile, readdir, writeFile } from 'node:fs/promises'
-import { createHash } from 'node:crypto'
 import { candidateReply, interviewerQuestion, recordingSample, viewingTimeSeconds } from '../src/data/dialogue.mjs'
 import { followUpNotes, scaleQuestion } from '../src/data/reading-followups.mjs'
 import { aiCases, closingCase, companyCases, experimentCase, javaCases, ownershipCase, sharedCases } from './case-work.mjs'
 import { aiCore, aiProjects, javaCore, javaProjects } from './questions.mjs'
 import { planInterview } from './interview-editorial.mjs'
+import { availableRecordingId, recordingEntry } from './recording-ids.mjs'
 import { spokenFollowUpReplies, spokenScale } from './spoken-followups.mjs'
 import { spokenMain } from './spoken-main.mjs'
 
@@ -18,19 +18,17 @@ const durations = JSON.parse(await readFile(sourceDurations, 'utf8').catch((erro
   if (error.code !== 'ENOENT') throw error
   return '{}'
 }))
-const recordingIds = new Map()
+const recordings = new Map()
 
-function recordingId(role, text) {
+function record(role, text) {
   const key = JSON.stringify([role, text])
-  if (!recordingIds.has(key)) {
-    recordingIds.set(key, createHash('sha256').update(JSON.stringify(['gradio-v2', role, text])).digest('hex').slice(0, 24))
-  }
-  return recordingIds.get(key)
+  if (!recordings.has(key)) recordings.set(key, recordingEntry(role, text))
+  return recordings.get(key)
 }
 
 function recordingDuration(role, text) {
-  const id = recordingId(role, text)
-  return files.has(id + '.mp3') ? durations[id] : undefined
+  const id = availableRecordingId(record(role, text), files)
+  return id ? durations[id] : undefined
 }
 
 const groups = [
@@ -240,11 +238,6 @@ const folder = new URL('../src/data/generated/', import.meta.url)
 await mkdir(folder, { recursive: true })
 const catalog = []
 const readingTopics = new Map()
-const recordings = new Map()
-const record = (role, text) => {
-  const id = recordingId(role, text)
-  recordings.set(id, { id, role, text })
-}
 record('interviewer', recordingSample)
 for (const group of groups) {
   const interviews = Array.from({ length: group.count }, (_, index) => makeInterview(group, index))
@@ -260,10 +253,6 @@ for (const group of groups) {
         }
         for (const followUp of question.followUps) {
           topic.followUps.set(JSON.stringify([followUp.question, followUp.referenceAnswer]), followUp)
-        }
-        for (const turn of [question, ...question.followUps]) {
-          record('interviewer', interviewerQuestion(turn))
-          record('candidate', candidateReply(turn))
         }
       }
     }
@@ -287,8 +276,9 @@ const topicLibrary = [...readingTopics.values()].map(({ id, topic, followUps }) 
 await writeFile(new URL('reading-topics.json', folder), JSON.stringify(topicLibrary))
 const plan = [...recordings.values()]
 const available = { interviewer: {}, candidate: {} }
-for (const { id, role, text } of plan) {
-  if (files.has(id + '.mp3')) available[role][text] = id
+for (const entry of plan) {
+  const id = availableRecordingId(entry, files)
+  if (id) available[entry.role][entry.text] = id
 }
 await writeFile(new URL('recording-plan.json', folder), JSON.stringify(plan))
 await writeFile(new URL('recording-index.json', folder), JSON.stringify(available))
