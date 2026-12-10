@@ -8,6 +8,7 @@
 | [src/ReadingView.tsx](src/ReadingView.tsx)、[src/reading.css](src/reading.css) | 场景精读、题解库、旧题单深链接与打印样式 |
 | [src/data/scene-reading.mjs](src/data/scene-reading.mjs) | 104 场的现场记录、处理取舍、验收条件及题解引用 |
 | [src/data/scene-engineering.mjs](src/data/scene-engineering.mjs)、[src/data/scene-experiments.mjs](src/data/scene-experiments.mjs) | 场次正文的实现片段和反例，以及可运行的简化对照 |
+| [src/data/scene-practice.mjs](src/data/scene-practice.mjs) | 按场次 ID 维护中级任务、高级问题和取舍依据，以及可选的练习样本 |
 | [scripts/interview-editorial.mjs](scripts/interview-editorial.mjs)、[src/data/reading-copy.mjs](src/data/reading-copy.mjs) | 场次标题、开场情境、章节编排和阅读正文 |
 | [src/data/reading-cases.mjs](src/data/reading-cases.mjs) | 分步证据、参考分析、回归验收与阅读版追问扩写 |
 | [src/data/reading-depth.mjs](src/data/reading-depth.mjs)、[src/data/reading-followups.mjs](src/data/reading-followups.mjs) | 主问结论、代码与验证方法，以及全部追问的阅读版问法和验证细节 |
@@ -27,7 +28,7 @@
 2. 按前置知识把题目加入 `scripts/interview-editorial.mjs` 的对应章节。主问在 `spoken-main.mjs` 编写面试台词，在 `reading-copy.mjs` 和 `reading-depth.mjs` 编写阅读题解。新增或修改追问时，在 `reading-followups.mjs` 补问法和验证方法，在 `spoken-followups.mjs` 补回答。先讲判断，再讲做法和验证。需要用术语时，在上下文里讲清它指什么。
 3. 新增技术题时，在 `src/data/reading-demos.mjs` 用相同题目 ID 添加三步演示。每步包含短标题、示例数据或状态、因果解释。具体数值可以用作示例，流程应与正文章节中的约束一致。
 4. 运行 `npm test`。它会重建生成数据，校验章节先后、同场题目 ID 唯一、追问完整性、正文与动画覆盖和纯台词时长。`dev` 和 `build` 也会生成数据，生成产物位于 `src/data/generated/`。
-5. 新增场次按稳定 ID 添写标题与 `scene-reading.mjs` 的案例，并在 `scene-engineering.mjs` 给出落地步骤和一个会使错误实现失败的输入。通用知识从相关题解引用。检查场次、题单、旧题目链接、库内追问和动画。修改了模拟发言时，按下节补录音频。
+5. 新增场次按稳定 ID 添写标题与 `scene-reading.mjs` 的案例，并在 `scene-engineering.mjs` 给出落地步骤和一个会使错误实现失败的输入。在 `scene-practice.mjs` 用同一个场次 ID 填写 `exercise`（中级动手任务）、`tradeoff`（高级约束和问题）及 `discussion`（选型依据）。需要另给一组数据时，配对填写 `sample` 和 `sampleAnswer`，题干写清假设，结果可从样本复算。通用知识从相关题解引用。检查场次、题单、旧题目链接、库内追问和动画。修改了模拟发言时，按下节补录音频。
 
 扩写推演时，每次追问补一条会改变判断的证据，例如最终送入模型的片段、消费位点或请求时间线。分析写清看到不同结果该去查哪一层，最后用能复现的输入和预期结果验收。现有示例使用构造的现场记录。
 
@@ -65,6 +66,7 @@ Gradio 的接口元数据位于 `/gradio_api/info`，合成接口为 `/gradio_ap
 
 在 `main` 推送后查看 **Deploy GitHub Pages** 运行记录，也可在 Actions 中手动触发。首次启用见[部署步骤](README.md#开发与部署)。发布后可用下面的入口核验实际站点路径和深链接。
 
-- 打开场次目录，进入任一阅读版，刷新题目链接并播放动画。
+- 从目录打开退款场 `#/read/bytedance-backend-003`。在中级练习展开「核对样本结果」，检查两笔 70 元退款争用 100 元余额的结果。在高级练习展开「查看取舍依据」，确认讨论的是存量退款表迁移。再打开无附加样本的场次，核对两档任务都能读到。
+- 刷新单题深链接并播放动画。
 - 打开模拟准备页并试听，确认站点内 MP3 可播放。检查暂停、继续以及浏览器内记录的旁观进度。
 - 部署地址上的局域网 TTS 走单独验收，检查浏览器权限、CORS 和真实服务的试听结果。

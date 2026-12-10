@@ -29,6 +29,8 @@ npm run dev
 | --- | --- | --- |
 | Java 后端 | 读一场旧值回填故障的现场记录和验收条件 | `#/read/bytedance-backend-001` |
 | Java 后端 | 算秒杀队列上限，运行两个请求抢最后一件的反例 | `#/read/bytedance-backend-002` |
+| Java 后端 | 中级验证并发退款上限，高级推演两亿行旧账如何接入去重 | `#/read/bytedance-backend-003` |
+| AI 应用后端 | 中级逐题核对新旧模型，高级判断哪些用户适合试用新版 | `#/read/ai-backend-004` |
 | Java 后端 | 在题解库看最后一件库存怎样用条件 UPDATE 原子扣减 | `#/topics/flash` |
 | AI 应用后端 | 读第九天退款问题的新旧条款冲突与对照实验 | `#/read/ai-backend-001` |
 | AI 应用后端 | 展开 SSE 断线、缺段与结算的完整推演 | `#/topics/case-sse-gateway` |
