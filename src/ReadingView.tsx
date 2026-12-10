@@ -9,6 +9,7 @@ import { readingDemos } from './data/reading-demos.mjs'
 import { followUpNotes, scaleExamples, scaleQuestion } from './data/reading-followups.mjs'
 import { sceneEngineering } from './data/scene-engineering.mjs'
 import { sceneExperiments, type ExperimentResult } from './data/scene-experiments.mjs'
+import { scenePractice } from './data/scene-practice.mjs'
 import { sceneReading } from './data/scene-reading.mjs'
 import { TechnicalAnimation } from './TechnicalAnimation'
 
@@ -158,6 +159,7 @@ function SceneExperiment({ run }: { run: (guarded: boolean) => ExperimentResult 
 export function ReadingView({ interview, topicId }: { interview: Interview; topicId?: string }) {
   const scenario = sceneReading(interview.id)
   const engineering = sceneEngineering[interview.id]
+  const practice = scenePractice[interview.id]
   const experiment = sceneExperiments[interview.id]
   const oldChapter = topicId?.startsWith('chapter-') ? topicId : undefined
   const legacyQuestion = topicId && !oldChapter
@@ -196,7 +198,17 @@ export function ReadingView({ interview, topicId }: { interview: Interview; topi
         <h2>现场记录</h2>
         <pre className="case-evidence">{scenario.evidence}</pre>
         <section className="scene-technical" aria-labelledby="scene-engineering-title">
-          <h2 id="scene-engineering-title">{engineeringTitle}</h2>
+          <h2 id="scene-engineering-title">中级 · 实现与验证</h2>
+          <h3>{engineeringTitle}</h3>
+          <p>{practice.exercise}</p>
+          {practice.sample && <>
+            <h3>练习样本</h3>
+            <pre className="case-evidence reading-example"><code>{practice.sample}</code></pre>
+            <details className="case-analysis" key={interview.id}>
+              <summary>核对样本结果</summary>
+              <p>{practice.sampleAnswer}</p>
+            </details>
+          </>}
           <p>{reasoning}</p>
           <pre className="case-evidence reading-example"><code>{artifact}</code></pre>
           <h3>反例</h3>
@@ -205,6 +217,14 @@ export function ReadingView({ interview, topicId }: { interview: Interview; topi
         {experiment && <SceneExperiment key={interview.id} run={experiment} />}
         <h2>如何验收</h2>
         <p>{scenario.check}</p>
+        <section className="scene-technical" aria-labelledby="scene-tradeoff-title">
+          <h2 id="scene-tradeoff-title">高级 · 方案取舍</h2>
+          <p>{practice.tradeoff}</p>
+          <details className="case-analysis" key={interview.id}>
+            <summary>查看取舍依据</summary>
+            <p>{practice.discussion}</p>
+          </details>
+        </section>
         <nav className="scene-related" aria-label="相关题解">
           <h2>相关题解</h2>
           <ul>{scenario.topicIds.map(id => <li key={id}><a href={`#/topics/${id}`}>{topicLabels.get(id)} <span aria-hidden="true">↗</span></a></li>)}</ul>

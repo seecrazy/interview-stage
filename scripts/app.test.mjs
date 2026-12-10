@@ -9,6 +9,7 @@ import { readingDepth } from '../src/data/reading-depth.mjs'
 import { readingDemos } from '../src/data/reading-demos.mjs'
 import { followUpNotes, scaleExamples, scaleQuestion } from '../src/data/reading-followups.mjs'
 import { sceneReading } from '../src/data/scene-reading.mjs'
+import { scenePractice } from '../src/data/scene-practice.mjs'
 import { sceneEngineering } from '../src/data/scene-engineering.mjs'
 import { sceneExperiments } from '../src/data/scene-experiments.mjs'
 import { candidateReply, interviewerQuestion, nextTurnPauseMs, recordingSample, roundBriefingMs, spokenLineMs, speechRate, viewingTimeSeconds } from '../src/data/dialogue.mjs'
@@ -145,6 +146,19 @@ test('all scene guides include a distinct implementation artifact and counterexa
     assert(!artifacts.has(artifact) && !counterexamples.has(counterexample), id)
     artifacts.add(artifact)
     counterexamples.add(counterexample)
+  }
+})
+
+test('every reading scene has its own intermediate exercise and senior decision', async () => {
+  const catalog = await json('catalog')
+  assert.deepEqual(new Set(Object.keys(scenePractice)), new Set(catalog.map(({ id }) => id)))
+  for (const field of ['exercise', 'tradeoff', 'discussion']) {
+    const entries = Object.values(scenePractice).map(row => row[field].trim())
+    assert(entries.every(Boolean), field)
+    assert.equal(new Set(entries).size, catalog.length, field)
+  }
+  for (const [id, { sample, sampleAnswer }] of Object.entries(scenePractice)) {
+    assert.equal(Boolean(sample?.trim()), Boolean(sampleAnswer?.trim()), id)
   }
 })
 
