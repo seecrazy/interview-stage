@@ -191,14 +191,14 @@ export function ReadingView({ interview, topicId }: { interview: Interview; topi
         <a className="button outline" href={`#/interview/${interview.id}`}>进入模拟面试 <span aria-hidden="true">↗</span></a>
       </header>
       <article className="reading-topic reading-answer" aria-label="场景精读">
-        <h2>现场记录</h2>
-        <pre className="case-evidence">{scenario.evidence}</pre>
         <h2>怎么处理</h2>
         <p>{scenario.decision}</p>
+        <h2>现场记录</h2>
+        <pre className="case-evidence">{scenario.evidence}</pre>
         <section className="scene-technical" aria-labelledby="scene-engineering-title">
           <h2 id="scene-engineering-title">{engineeringTitle}</h2>
-          <pre className="case-evidence reading-example"><code>{artifact}</code></pre>
           <p>{reasoning}</p>
+          <pre className="case-evidence reading-example"><code>{artifact}</code></pre>
           <h3>反例</h3>
           <p>{counterexample}</p>
         </section>
